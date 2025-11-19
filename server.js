@@ -5,8 +5,7 @@ const cors = require('cors');
 
 const authRoutes = require('./routes/auth.routes');
 const programsRoutes = require('./routes/programs.routes');
-const academiesRoutes = require("./routes/academies.routes");
-const { requireAuth, requireRoles } = require("../middleware/auth");
+const academiesRoutes = require('./routes/academy.routes');
 
 const app = express();
 app.use(cors());

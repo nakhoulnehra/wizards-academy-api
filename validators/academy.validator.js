@@ -33,4 +33,41 @@ function validateCreateAcademy(req, res, next) {
   next();
 }
 
-module.exports = { validateCreateAcademy };
+function validateUpdateAcademy(req, res, next) {
+  const errors = [];
+  const b = req.body || {};
+
+  const ensureType = (field, type) => {
+    if (b[field] !== undefined && typeof b[field] !== type) {
+      errors.push(`${field} must be ${type}`);
+    }
+  };
+
+  // Strings
+  ["name", "city", "addressLine1", "phone"].forEach((f) => ensureType(f, "string"));
+
+  // countryCode -> uppercase & length 2 if provided
+  if (b.countryCode !== undefined) {
+    if (typeof b.countryCode !== "string") errors.push("countryCode must be string");
+    else {
+      const cc = b.countryCode.toUpperCase().trim();
+      if (cc.length !== 2) errors.push("countryCode must be 2 letters");
+      else b.countryCode = cc;
+    }
+  }
+
+  // Numbers
+  ["latitude", "longitude"].forEach((f) => {
+    if (b[f] !== undefined && typeof b[f] !== "number") errors.push(`${f} must be number`);
+  });
+
+  // Boolean
+  if (b.isActive !== undefined && typeof b.isActive !== "boolean") {
+    errors.push("isActive must be boolean");
+  }
+
+  if (errors.length) return res.status(422).json({ message: "Validation error", errors });
+  next();
+}
+
+module.exports = { validateCreateAcademy, validateUpdateAcademy };

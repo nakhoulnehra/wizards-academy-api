@@ -14,6 +14,14 @@ function requireAuth(req, res, next) {
   }
 }
 
+function requireRoles(roles) {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ message: "Unauthorized" });
+    if (!roles.includes(req.user.role)) return res.status(403).json({ message: "Forbidden" });
+    next();
+  };
+}
+
 function requireStaff(req, res, next) {
   const allowed = ["ADMIN", "SUPPORT"];
   if (!req.user || !allowed.includes(req.user.role)) {
@@ -22,4 +30,4 @@ function requireStaff(req, res, next) {
   return next();
 }
 
-module.exports = { requireAuth, requireStaff };
+module.exports = { requireAuth, requireStaff, requireRoles };
