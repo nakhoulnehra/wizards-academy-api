@@ -1,5 +1,3 @@
-// prisma/schema.prisma
-// --- Prisma Client & Postgres datasource ---
 generator client {
   provider = "prisma-client-js"
 }
@@ -9,13 +7,83 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// --- Enums (RBAC & lifecycle) ---
+model User {
+  id                 String              @id @default(uuid()) @db.Uuid
+  email              String              @unique
+  passwordHash       String
+  role               Role                @default(CLIENT)
+  status             UserStatus          @default(PENDING)
+  firstName          String
+  lastName           String
+  phone              String?
+  mfaEnabled         Boolean             @default(false)
+  lastLoginAt        DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  auditLogs          AuditLog[]
+  emailVerifications EmailVerification[]
+  passwordResets     PasswordReset[]
+  invitesSent        StaffInvite[]       @relation("InvitedBy")
+}
+
+model EmailVerification {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  token      String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PasswordReset {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  token      String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model StaffInvite {
+  id              String    @id @default(uuid()) @db.Uuid
+  email           String
+  role            StaffRole
+  invitedByUserId String?   @db.Uuid
+  token           String    @unique
+  expiresAt       DateTime
+  acceptedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  invitedByUser   User?     @relation("InvitedBy", fields: [invitedByUserId], references: [id])
+
+  @@index([email])
+}
+
+model AuditLog {
+  id          BigInt   @id @default(autoincrement())
+  actorUserId String?  @db.Uuid
+  action      String
+  entityType  String?
+  entityId    String?
+  metadata    Json?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+  actorUser   User?    @relation(fields: [actorUserId], references: [id])
+
+  @@index([actorUserId, createdAt])
+}
+
 enum Role {
   ADMIN
   COACH
-  CLINIC      // clinic personnel (nurse, physio, etc.)
+  CLINIC
   SUPPORT
-  CLIENT      // public users
+  CLIENT
 }
 
 enum UserStatus {
@@ -25,98 +93,9 @@ enum UserStatus {
   DELETED
 }
 
-// restrict invites to staff/admin roles only
 enum StaffRole {
   ADMIN
   COACH
   CLINIC
   SUPPORT
-}
-
-// --- Core User ---
-// Single user model with role-based access.
-// Emails must be lowercased at write-time in service code.
-model User {
-  id             String      @id @default(uuid()) @db.Uuid
-  email          String      @unique
-  passwordHash   String
-  role           Role        @default(CLIENT)
-  status         UserStatus  @default(PENDING)
-
-  firstName      String
-  lastName       String
-  phone          String?
-
-  mfaEnabled     Boolean     @default(false)
-  lastLoginAt    DateTime?
-
-  // Relations
-  emailVerifications EmailVerification[]
-  passwordResets     PasswordReset[]
-  invitesSent        StaffInvite[]    @relation("InvitedBy")
-  auditLogs          AuditLog[]
-
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
-}
-
-// --- Email Verification Tokens ---
-// FK: email_verifications.userId -> users.id (Cascade)
-model EmailVerification {
-  id         String   @id @default(uuid()) @db.Uuid
-  userId     String   @db.Uuid
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  token      String   @unique
-  expiresAt  DateTime
-  consumedAt DateTime?
-  createdAt  DateTime @default(now())
-
-  @@index([userId])
-}
-
-// --- Password Reset Tokens ---
-// FK: password_resets.userId -> users.id (Cascade)
-model PasswordReset {
-  id         String   @id @default(uuid()) @db.Uuid
-  userId     String   @db.Uuid
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  token      String   @unique
-  expiresAt  DateTime
-  consumedAt DateTime?
-  createdAt  DateTime @default(now())
-
-  @@index([userId])
-}
-
-// --- Staff/Admin Invites ---
-// FK: staff_invites.invitedByUserId -> users.id (SetNull)
-model StaffInvite {
-  id               String    @id @default(uuid()) @db.Uuid
-  email            String
-  role             StaffRole
-  invitedByUserId  String?   @db.Uuid
-  invitedByUser    User?     @relation("InvitedBy", fields: [invitedByUserId], references: [id], onDelete: SetNull)
-  token            String    @unique
-  expiresAt        DateTime
-  acceptedAt       DateTime?
-  createdAt        DateTime  @default(now())
-
-  @@index([email])
-}
-
-// --- Security / Audit Logs ---
-// FK: audit_logs.actorUserId -> users.id (SetNull)
-// entityId kept as String to stay polymorphic (user/invite/etc.)
-model AuditLog {
-  id           BigInt   @id @default(autoincrement())
-  actorUserId  String?  @db.Uuid
-  actorUser    User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
-  action       String
-  entityType   String?
-  entityId     String?
-  metadata     Json?
-  ipAddress    String?   
-  createdAt    DateTime  @default(now())
-
-  @@index([actorUserId, createdAt])
 }

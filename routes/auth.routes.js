@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 
-const prisma = require('../prisma');
+const prisma = require('../prismaClient');
 const { randomToken, hoursFromNow } = require('../utils/tokens');
 const { signJwt } = require('../utils/jwt');
 const { sendEmailVerification } = require('../utils/mailer');
