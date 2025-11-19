@@ -99,3 +99,74 @@ enum StaffRole {
   CLINIC
   SUPPORT
 }
+
+// ---------- Enums ----------
+enum ProgramType {
+  ACADEMY
+  CLINIC
+  TOURNAMENT
+}
+
+// ---------- Models ----------
+model Academy {
+  id           String    @id @default(uuid())
+  name         String
+  city         String
+  countryCode  String    @db.VarChar(2)
+  latitude     Float?
+  longitude    Float?
+  addressLine1 String?
+  phone        String?
+  isActive     Boolean   @default(true)
+
+  programs     Program[]
+
+  @@index([city])
+  @@unique([name, city])
+}
+
+model AgeGroup {
+  id       String   @id @default(uuid())
+  code     String   @unique
+  minAge   Int
+  maxAge   Int
+  gender   String?  // as per PDF wording (male, female, coed); keep string for now
+
+  programs Program[]
+}
+
+model Program {
+  id          String       @id @default(uuid())
+  academyId   String
+  ageGroupId  String
+  type        ProgramType
+  title       String
+  description String
+  season      String?
+  startDate   DateTime?
+  endDate     DateTime?
+  price       Decimal      @db.Decimal(10, 2)
+  currency    String       @db.VarChar(3)
+
+  academy      Academy      @relation(fields: [academyId], references: [id])
+  ageGroup     AgeGroup     @relation(fields: [ageGroupId], references: [id])
+  trainingGroups TrainingGroup[]
+
+  @@index([academyId])
+  @@index([ageGroupId])
+  @@index([type])
+  @@index([startDate])
+  @@unique([title, season, academyId], name: "title_season_academyId")
+}
+
+model TrainingGroup {
+  id         String   @id @default(uuid())
+  programId  String
+  name       String
+  capacity   Int?
+
+  program    Program  @relation(fields: [programId], references: [id])
+
+  @@index([programId])
+  @@unique([programId, name], name: "programId_name")
+}

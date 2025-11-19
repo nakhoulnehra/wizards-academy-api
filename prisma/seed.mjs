@@ -1,5 +1,11 @@
-// Creates a bootstrap ADMIN if it doesn't exist.
-import { PrismaClient, Role, UserStatus } from '@prisma/client';
+// prisma/seed.mjs
+// Seeds: ADMIN user (from env), Academies, AgeGroups, Programs, TrainingGroups
+// Idempotent via compound uniques defined in schema.prisma
+//   Program:     @@unique([title, season, academyId], name: "title_season_academyId")
+//   TrainingGroup: @@unique([programId, name], name: "programId_name")
+//   Academy:     @@unique([name, city], name: "name_city")
+
+import { PrismaClient, Prisma, Role, UserStatus, ProgramType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
@@ -13,12 +19,13 @@ function requireEnv(name) {
   return v;
 }
 
+// --- Admin bootstrap envs ---
 const ADMIN_EMAIL = requireEnv('ADMIN_EMAIL').toLowerCase().trim();
 const ADMIN_PASSWORD = requireEnv('ADMIN_PASSWORD');
 const ADMIN_FIRST_NAME = requireEnv('ADMIN_FIRST_NAME').trim();
 const ADMIN_LAST_NAME = requireEnv('ADMIN_LAST_NAME').trim();
 
-async function main() {
+async function seedAdmin() {
   const existing = await prisma.user.findUnique({ where: { email: ADMIN_EMAIL } });
   if (existing) {
     console.log(`Admin already exists: ${ADMIN_EMAIL}`);
@@ -45,6 +52,201 @@ async function main() {
   });
 
   console.log(`Admin created: ${ADMIN_EMAIL}`);
+}
+
+async function seedAcademies() {
+  const academiesData = [
+    {
+      name: 'Brest Campus',
+      city: 'Brest',
+      countryCode: 'FR',
+      latitude: 48.3904,
+      longitude: -4.4861,
+      addressLine1: '2 Rue François Verny',
+      phone: '+33 01 23 45 67 89',
+      isActive: true,
+    },
+    {
+      name: 'Paris West',
+      city: 'Paris',
+      countryCode: 'FR',
+      latitude: 48.8566,
+      longitude: 2.3522,
+      addressLine1: '123 Avenue du Sport',
+      phone: '+33 01 88 55 44 33',
+      isActive: true,
+    },
+  ];
+
+  const out = {};
+  for (const a of academiesData) {
+    const academy = await prisma.academy.upsert({
+      where: { name_city: { name: a.name, city: a.city } },
+      update: {
+        countryCode: a.countryCode,
+        latitude: a.latitude,
+        longitude: a.longitude,
+        addressLine1: a.addressLine1,
+        phone: a.phone,
+        isActive: a.isActive,
+      },
+      create: a,
+    });
+    out[academy.name] = academy;
+  }
+  console.log(`Academies seeded: ${Object.keys(out).length}`);
+  return out;
+}
+
+async function seedAgeGroups() {
+  const ageGroupsData = [
+    { code: 'U8',  minAge: 7,  maxAge: 8,  gender: 'coed' },
+    { code: 'U10', minAge: 9,  maxAge: 10, gender: 'coed' },
+    { code: 'U12', minAge: 11, maxAge: 12, gender: 'coed' },
+    { code: 'U14', minAge: 13, maxAge: 14, gender: 'coed' },
+    { code: 'U16', minAge: 15, maxAge: 16, gender: 'coed' },
+    { code: 'U18', minAge: 17, maxAge: 18, gender: 'coed' },
+  ];
+
+  const out = {};
+  for (const g of ageGroupsData) {
+    const ag = await prisma.ageGroup.upsert({
+      where: { code: g.code },
+      update: { minAge: g.minAge, maxAge: g.maxAge, gender: g.gender },
+      create: g,
+    });
+    out[ag.code] = ag;
+  }
+  console.log(`Age groups seeded: ${Object.keys(out).length}`);
+  return out;
+}
+
+async function seedPrograms({ academies, ageGroups }) {
+  const d = (n) => new Prisma.Decimal(n);
+
+  // Use ProgramType values defined in your schema
+  const programsData = [
+    {
+      academy: 'Brest Campus',
+      ageGroup: 'U10',
+      type: ProgramType.ACADEMY,
+      title: 'Brest Academy U10 – Spring',
+      description: 'Technical fundamentals, ball mastery, and small-sided play.',
+      season: '2025 Spring',
+      startDate: new Date('2025-03-10'),
+      endDate: new Date('2025-06-20'),
+      price: d('249.00'),
+      currency: 'EUR',
+    },
+    {
+      academy: 'Brest Campus',
+      ageGroup: 'U12',
+      type: ProgramType.CLINIC,
+      title: 'Easter Skills Clinic U12',
+      description: 'Intensive holiday clinic with pro coaching and fun challenges.',
+      season: '2025 Easter',
+      startDate: new Date('2025-04-14'),
+      endDate: new Date('2025-04-18'),
+      price: d('179.00'),
+      currency: 'EUR',
+    },
+    {
+      academy: 'Paris West',
+      ageGroup: 'U14',
+      type: ProgramType.CLINIC,
+      title: 'Finishing & Strikers Clinic U14',
+      description: 'Positioning, movement off the ball, and clinical finishing.',
+      season: '2025 Q2',
+      startDate: new Date('2025-05-05'),
+      endDate: new Date('2025-05-05'),
+      price: d('69.00'),
+      currency: 'EUR',
+    },
+    {
+      academy: 'Paris West',
+      ageGroup: 'U16',
+      type: ProgramType.ACADEMY,
+      title: 'Paris Academy U16 – Summer',
+      description: 'High-intensity program focused on tactical awareness.',
+      season: '2025 Summer',
+      startDate: new Date('2025-07-01'),
+      endDate: new Date('2025-08-31'),
+      price: d('299.00'),
+      currency: 'EUR',
+    },
+  ];
+
+  const out = {};
+  for (const p of programsData) {
+    const created = await prisma.program.upsert({
+      where: {
+        title_season_academyId: {
+          title: p.title,
+          season: p.season,
+          academyId: academies[p.academy].id,
+        },
+      },
+      update: {
+        description: p.description,
+        startDate: p.startDate,
+        endDate: p.endDate,
+        price: p.price,
+        currency: p.currency,
+        type: p.type,
+        ageGroupId: ageGroups[p.ageGroup].id,
+      },
+      create: {
+        academyId: academies[p.academy].id,
+        ageGroupId: ageGroups[p.ageGroup].id,
+        type: p.type,
+        title: p.title,
+        description: p.description,
+        season: p.season,
+        startDate: p.startDate,
+        endDate: p.endDate,
+        price: p.price,
+        currency: p.currency,
+      },
+    });
+    out[created.title] = created;
+  }
+  console.log(`Programs seeded: ${Object.keys(out).length}`);
+  return out;
+}
+
+async function seedTrainingGroups({ programs }) {
+  const tgSeeds = [
+    { programTitle: 'Brest Academy U10 – Spring', name: 'Group A', capacity: 18 },
+    { programTitle: 'Brest Academy U10 – Spring', name: 'Group B', capacity: 18 },
+    { programTitle: 'Paris Academy U16 – Summer', name: 'Group A', capacity: 20 },
+  ];
+
+  for (const tg of tgSeeds) {
+    await prisma.trainingGroup.upsert({
+      where: {
+        programId_name: {
+          programId: programs[tg.programTitle].id,
+          name: tg.name,
+        },
+      },
+      update: { capacity: tg.capacity },
+      create: {
+        programId: programs[tg.programTitle].id,
+        name: tg.name,
+        capacity: tg.capacity,
+      },
+    });
+  }
+  console.log(`Training groups seeded: ${tgSeeds.length}`);
+}
+
+async function main() {
+  await seedAdmin();
+  const academies = await seedAcademies();
+  const ageGroups = await seedAgeGroups();
+  const programs = await seedPrograms({ academies, ageGroups });
+  await seedTrainingGroups({ programs });
+  console.log('Seed completed.');
 }
 
 main()
