@@ -47,8 +47,7 @@ router.get("/recent", async (req, res) => {
 
     const programs = await prisma.program.findMany({
       orderBy: [
-        { createdAt: "desc" },
-        { startDate: "desc" },
+        { startDate: "asc" },
         { title: "asc" },
       ],
       take: limit,
@@ -71,7 +70,7 @@ router.get("/recent", async (req, res) => {
       endDate: pr.endDate ? pr.endDate.toISOString().slice(0, 10) : null,
       price: pr.price?.toString() ?? null,
       currency: pr.currency,
-      createdAt: pr.createdAt ? pr.createdAt.toISOString() : null,
+      createdAt: null, 
       slug: slugify(`${pr.title}-${pr.season ?? ""}` || pr.title),
     }));
 
