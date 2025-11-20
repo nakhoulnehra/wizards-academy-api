@@ -147,6 +147,7 @@ model Program {
   endDate     DateTime?
   price       Decimal      @db.Decimal(10, 2)
   currency    String       @db.VarChar(3)
+  createdAt   DateTime     @default(now())
 
   academy      Academy      @relation(fields: [academyId], references: [id])
   ageGroup     AgeGroup     @relation(fields: [ageGroupId], references: [id])
@@ -156,6 +157,7 @@ model Program {
   @@index([ageGroupId])
   @@index([type])
   @@index([startDate])
+  @@index([createdAt])
   @@unique([title, season, academyId], name: "title_season_academyId")
 }
 
