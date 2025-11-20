@@ -2,12 +2,20 @@
 const express = require("express");
 const router = express.Router();
 
-const prisma = require("../prismaClient"); 
-const { requireAuth, requireStaff} = require("../middleware/auth");
-const { requireRoles } = require("../middleware/auth");
-const { validateCreateAcademy, validateUpdateAcademy } = require("../validators/academy.validator");
+const prisma = require("../prismaClient");
+const {
+  requireAuth,
+  requireStaff,
+  requireRoles,
+} = require("../middleware/auth");
+const {
+  validateCreateAcademy,
+  validateUpdateAcademy,
+} = require("../validators/academy.validator");
 
+// ---------------------------------------
 // POST /academies  (staff-only)
+// ---------------------------------------
 router.post(
   "/",
   requireAuth,
@@ -39,19 +47,8 @@ router.post(
         },
       });
 
-      return res.status(201).json({
-        id: created.id,
-        name: created.name,
-        city: created.city,
-        countryCode: created.countryCode,
-        latitude: created.latitude,
-        longitude: created.longitude,
-        addressLine1: created.addressLine1,
-        phone: created.phone,
-        isActive: created.isActive,
-      });
+      return res.status(201).json(created);
     } catch (e) {
-      // Unique (name, city)
       if (e.code === "P2002") {
         return res.status(409).json({
           message: "An academy with this name already exists in this city.",
@@ -63,24 +60,27 @@ router.post(
   }
 );
 
+// ---------------------------------------
 // DELETE /academies/:id  (ADMIN & SUPPORT)
+// ---------------------------------------
 router.delete(
   "/:id",
   requireAuth,
   requireRoles(["ADMIN", "SUPPORT"]),
   async (req, res) => {
-    const id = Number(req.params.id);
-    if (Number.isNaN(id)) return res.status(400).json({ message: "Invalid id" });
+    const { id } = req.params; // UUID string
+
+    if (!id || typeof id !== "string") {
+      return res.status(400).json({ message: "Invalid id" });
+    }
 
     try {
       await prisma.academy.delete({ where: { id } });
       return res.status(204).send();
     } catch (e) {
-      // Not found
       if (e.code === "P2025") {
         return res.status(404).json({ message: "Academy not found" });
       }
-      // FK constraint: Programs/TrainingGroups exist for this Academy
       if (e.code === "P2003") {
         return res.status(409).json({
           message:
@@ -93,29 +93,31 @@ router.delete(
   }
 );
 
-// PATCH /academies/:id  (ADMIN & SUPPORT)
-// Partial update; supports toggling isActive for deactivate/activate
+// ---------------------------------------
+// PATCH /academies/:id (ADMIN & SUPPORT)
+// ---------------------------------------
 router.patch(
   "/:id",
   requireAuth,
   requireRoles(["ADMIN", "SUPPORT"]),
   validateUpdateAcademy,
   async (req, res) => {
-    const id = Number(req.params.id);
-    if (Number.isNaN(id)) return res.status(400).json({ message: "Invalid id" });
+    const { id } = req.params; // UUID string
 
-    // Optional trim for name/city if present
+    if (!id || typeof id !== "string") {
+      return res.status(400).json({ message: "Invalid id" });
+    }
+
     if (typeof req.body.name === "string") req.body.name = req.body.name.trim();
     if (typeof req.body.city === "string") req.body.city = req.body.city.trim();
 
     try {
       const updated = await prisma.academy.update({
         where: { id },
-        data: req.body, // safe: validator normalized/checked types
+        data: req.body,
       });
       return res.json(updated);
     } catch (e) {
-      // Unique (name, city) collision
       if (e.code === "P2002") {
         return res.status(409).json({
           message: "An academy with this name already exists in this city.",
@@ -130,6 +132,9 @@ router.patch(
   }
 );
 
+// ---------------------------------------
+// FILTER HELPERS
+// ---------------------------------------
 const mapStatus = (s) => {
   if (!s) return undefined;
   const v = String(s).toLowerCase();
@@ -137,6 +142,7 @@ const mapStatus = (s) => {
   if (v === "inactive") return false;
   return undefined;
 };
+
 const mapHasPrograms = (v) => {
   if (!v) return undefined;
   const x = String(v).toLowerCase();
@@ -144,16 +150,18 @@ const mapHasPrograms = (v) => {
   if (["no", "false", "0"].includes(x)) return "no";
   return undefined;
 };
+
 const sortSpec = (by, dir) => {
   const key = ["name", "city", "createdAt", "updatedAt"].includes(String(by))
     ? String(by)
     : "name";
   const order = String(dir).toLowerCase() === "desc" ? "desc" : "asc";
-  // tie-break by name to keep stable ordering
   return [{ [key]: order }, { name: "asc" }];
 };
 
-// GET /academies/filters  -> dropdown data
+// ---------------------------------------
+// GET /academies/filters
+// ---------------------------------------
 router.get("/filters", async (_req, res) => {
   try {
     const citiesRows = await prisma.academy.findMany({
@@ -182,8 +190,9 @@ router.get("/filters", async (_req, res) => {
   }
 });
 
-// GET /academies  -> list with filters + pagination + sorting
-// ?city=&country=&status=Active|Inactive&hasPrograms=Yes|No&q=&page=1&pageSize=12&sortBy=name|city|createdAt|updatedAt&sortDir=asc|desc
+// ---------------------------------------
+// GET /academies (list)
+// ---------------------------------------
 router.get("/", async (req, res) => {
   try {
     const {
@@ -231,7 +240,7 @@ router.get("/", async (req, res) => {
         skip,
         take,
         include: {
-          _count: { select: { programs: true } }, // programCount for cards
+          _count: { select: { programs: true } },
         },
       }),
     ]);
@@ -256,16 +265,26 @@ router.get("/", async (req, res) => {
   }
 });
 
-// GET /academies/:id  -> details for Edit form prefill
+// ---------------------------------------
+// GET /academies/:id
+// ---------------------------------------
 router.get("/:id", async (req, res) => {
-  const id = Number(req.params.id);
-  if (Number.isNaN(id)) return res.status(400).json({ message: "Invalid id" });
+  const { id } = req.params; // UUID string
+
+  if (!id || typeof id !== "string") {
+    return res.status(400).json({ message: "Invalid id" });
+  }
+
   try {
     const a = await prisma.academy.findUnique({
       where: { id },
       include: { _count: { select: { programs: true } } },
     });
-    if (!a) return res.status(404).json({ message: "Academy not found" });
+
+    if (!a) {
+      return res.status(404).json({ message: "Academy not found" });
+    }
+
     res.json({
       id: a.id,
       name: a.name,
