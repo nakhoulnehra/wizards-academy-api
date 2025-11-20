@@ -54,6 +54,35 @@ async function seedAdmin() {
   console.log(`Admin created: ${ADMIN_EMAIL}`);
 }
 
+async function seedExtraAdmin() {
+  const email = 'admin@test.com';
+  const password = 'ExtraSecure123!';
+  const firstName = 'Extra';
+  const lastName = 'Admin';
+
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    console.log(`Extra admin already exists: ${email}`);
+    return;
+  }
+
+  const passwordHash = await bcrypt.hash(password, 12);
+
+  await prisma.user.create({
+    data: {
+      email,
+      passwordHash,
+      role: Role.ADMIN,
+      status: UserStatus.ACTIVE,
+      firstName,
+      lastName,
+      mfaEnabled: false,
+    },
+  });
+
+  console.log(`Extra admin created: ${email}`);
+}
+
 async function seedAcademies() {
   const academiesData = [
     // --- existing ---
@@ -359,6 +388,7 @@ async function main() {
   const ageGroups = await seedAgeGroups();
   const programs = await seedPrograms({ academies, ageGroups });
   await seedTrainingGroups({ programs });
+  await seedExtraAdmin();
   console.log('Seed completed.');
 }
 
