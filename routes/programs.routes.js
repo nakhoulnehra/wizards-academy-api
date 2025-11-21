@@ -1,9 +1,11 @@
 // routes/programs.routes.js
 const express = require("express");
 const router = express.Router();
-const prisma = require("../prismaClient"); 
+const prisma = require("../prismaClient");
 
-// helpers
+// ─────────────────────────────────────────────
+// helpers (existing)
+// ─────────────────────────────────────────────
 const toTitle = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : s);
 const mapTypeIn = (t) => {
   if (!t) return undefined;
@@ -13,9 +15,36 @@ const mapTypeIn = (t) => {
 const slugify = (str) =>
   String(str).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 80);
 
-// GET /programs/filters
-router.get("/filters", async (_req, res) => {
+// ─────────────────────────────────────────────
+// audit helpers (non-blocking)
+// ─────────────────────────────────────────────
+const safeAudit = async (data) => {
   try {
+    const payload = { ...data };
+    if (payload.actorUserId === undefined) delete payload.actorUserId;
+    await prisma.auditLog.create({ data: payload });
+  } catch (e) {
+    console.error("Audit log error:", e?.message || e);
+  }
+};
+
+const baseMeta = (req) => ({
+  ip: req.ip,
+  ua: req.get("user-agent") || undefined,
+});
+
+// ─────────────────────────────────────────────
+// GET /programs/filters
+// ─────────────────────────────────────────────
+router.get("/filters", async (req, res) => {
+  const t0 = Date.now();
+  try {
+    await safeAudit({
+      action: "PROGRAM_FILTERS_REQUESTED",
+      entityType: "program",
+      metadata: { ...baseMeta(req) },
+    });
+
     const citiesRaw = await prisma.academy.findMany({
       where: { isActive: true },
       distinct: ["city"],
@@ -32,24 +61,47 @@ router.get("/filters", async (_req, res) => {
 
     const types = ["Academy", "Clinic", "Tournament"];
 
+    await safeAudit({
+      action: "PROGRAM_FILTERS_SUCCESS",
+      entityType: "program",
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        locationsCount: locations.length,
+        ageGroupsCount: ageGroups.length,
+        typesCount: types.length,
+      },
+    });
+
     res.json({ locations, ageGroups, types });
   } catch (err) {
     console.error("filters error", err);
+    await safeAudit({
+      action: "PROGRAM_FILTERS_ERROR",
+      entityType: "program",
+      metadata: { ...baseMeta(req), durationMs: Date.now() - t0, error: err?.message || String(err) },
+    });
     res.status(500).json({ message: "Failed to load filters" });
   }
 });
 
+// ─────────────────────────────────────────────
 // GET /programs/recent
 // ?limit=3 (optional, defaults to 3)
+// ─────────────────────────────────────────────
 router.get("/recent", async (req, res) => {
+  const t0 = Date.now();
   try {
     const limit = Math.max(1, Math.min(100, parseInt(req.query.limit) || 3));
 
+    await safeAudit({
+      action: "PROGRAMS_RECENT_REQUESTED",
+      entityType: "program",
+      metadata: { ...baseMeta(req), limit },
+    });
+
     const programs = await prisma.program.findMany({
-      orderBy: [
-        { startDate: "asc" },
-        { title: "asc" },
-      ],
+      orderBy: [{ startDate: "asc" }, { title: "asc" }],
       take: limit,
       include: {
         academy: { select: { city: true, name: true } },
@@ -70,24 +122,43 @@ router.get("/recent", async (req, res) => {
       endDate: pr.endDate ? pr.endDate.toISOString().slice(0, 10) : null,
       price: pr.price?.toString() ?? null,
       currency: pr.currency,
-      createdAt: null, 
+      createdAt: null,
       slug: slugify(`${pr.title}-${pr.season ?? ""}` || pr.title),
     }));
+
+    await safeAudit({
+      action: "PROGRAMS_RECENT_SUCCESS",
+      entityType: "program",
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        returned: formattedPrograms.length,
+        ids: formattedPrograms.map((x) => x.id),
+      },
+    });
 
     res.json({ success: true, programs: formattedPrograms });
   } catch (err) {
     console.error("recent programs error", err);
     console.error("Error details:", err.message, err.stack);
-    res.status(500).json({ 
+    await safeAudit({
+      action: "PROGRAMS_RECENT_ERROR",
+      entityType: "program",
+      metadata: { ...baseMeta(req), durationMs: Date.now() - t0, error: err?.message || String(err) },
+    });
+    res.status(500).json({
       message: "Failed to load recent programs",
-      error: process.env.NODE_ENV === "development" ? err.message : undefined
+      error: process.env.NODE_ENV === "development" ? err.message : undefined,
     });
   }
 });
 
+// ─────────────────────────────────────────────
 // GET /programs/search
 // ?city=Beirut&ageGroup=U14&type=Academy&page=1&pageSize=12&sortBy=startDate&sortDir=desc
+// ─────────────────────────────────────────────
 router.get("/search", async (req, res) => {
+  const t0 = Date.now();
   try {
     const {
       city,
@@ -98,6 +169,21 @@ router.get("/search", async (req, res) => {
       sortBy = "startDate",
       sortDir = "desc",
     } = req.query;
+
+    await safeAudit({
+      action: "PROGRAMS_SEARCH_REQUESTED",
+      entityType: "program",
+      metadata: {
+        ...baseMeta(req),
+        city: city ?? null,
+        ageGroup: ageGroup ?? null,
+        type: type ?? null,
+        page: Number(page),
+        pageSize: Number(pageSize),
+        sortBy,
+        sortDir,
+      },
+    });
 
     const where = {
       academy: { isActive: true, ...(city ? { city: String(city) } : {}) },
@@ -141,9 +227,27 @@ router.get("/search", async (req, res) => {
       slug: slugify(`${pr.title}-${pr.season ?? ""}` || pr.title),
     }));
 
+    await safeAudit({
+      action: "PROGRAMS_SEARCH_SUCCESS",
+      entityType: "program",
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        page: p,
+        pageSize: take,
+        total,
+        returned: data.length,
+      },
+    });
+
     res.json({ page: p, pageSize: take, total, data });
   } catch (err) {
     console.error("search error", err);
+    await safeAudit({
+      action: "PROGRAMS_SEARCH_ERROR",
+      entityType: "program",
+      metadata: { ...baseMeta(req), durationMs: Date.now() - t0, error: err?.message || String(err) },
+    });
     res.status(500).json({ message: "Failed to search programs" });
   }
 });

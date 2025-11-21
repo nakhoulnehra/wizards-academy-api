@@ -13,6 +13,24 @@ const {
   validateUpdateAcademy,
 } = require("../validators/academy.validator");
 
+// ─────────────────────────────────────────────
+// audit helpers (non-blocking)
+// ─────────────────────────────────────────────
+const safeAudit = async (data) => {
+  try {
+    const payload = { ...data };
+    if (payload.actorUserId === undefined) delete payload.actorUserId;
+    await prisma.auditLog.create({ data: payload });
+  } catch (e) {
+    console.error("Audit log error:", e?.message || e);
+  }
+};
+
+const baseMeta = (req) => ({
+  ip: req.ip,
+  ua: req.get("user-agent") || undefined,
+});
+
 // ---------------------------------------
 // POST /academies  (staff-only)
 // ---------------------------------------
@@ -34,6 +52,13 @@ router.post(
         isActive = true,
       } = req.body;
 
+      await safeAudit({
+        actorUserId: req.user?.id,
+        action: "ACADEMY_CREATE_ATTEMPT",
+        entityType: "academy",
+        metadata: { ...baseMeta(req), name, city, countryCode, isActive },
+      });
+
       const created = await prisma.academy.create({
         data: {
           name: name.trim(),
@@ -47,24 +72,54 @@ router.post(
         },
       });
 
+      await safeAudit({
+        actorUserId: req.user?.id,
+        action: "ACADEMY_CREATE_SUCCESS",
+        entityType: "academy",
+        entityId: created.id,
+        metadata: { ...baseMeta(req) },
+      });
+
       return res.status(201).json(created);
     } catch (e) {
       if (e.code === "P2002") {
+        await safeAudit({
+          actorUserId: req.user?.id,
+          action: "ACADEMY_CREATE_CONFLICT",
+          entityType: "academy",
+          metadata: { ...baseMeta(req), reason: "Unique name+city" },
+        });
         return res.status(409).json({
           message: "An academy with this name already exists in this city.",
         });
       }
       console.error("Create academy error:", e);
+      await safeAudit({
+        actorUserId: req.user?.id,
+        action: "ACADEMY_CREATE_ERROR",
+        entityType: "academy",
+        metadata: { ...baseMeta(req), error: e?.message || String(e) },
+      });
       return res.status(500).json({ message: "Failed to create academy" });
     }
   }
 );
 
-
+// ---------------------------------------
+// GET /academies/featured   (public)
+// returns up to N active academies whose next ACADEMY program is soonest
+// ---------------------------------------
 router.get("/featured", async (req, res) => {
+  const t0 = Date.now();
   try {
     const limit = Math.max(1, Math.min(12, parseInt(req.query.limit) || 3));
     const now = new Date();
+
+    await safeAudit({
+      action: "ACADEMY_FEATURED_REQUESTED",
+      entityType: "academy",
+      metadata: { ...baseMeta(req), limit },
+    });
 
     const candidates = await prisma.program.findMany({
       where: {
@@ -139,9 +194,25 @@ router.get("/featured", async (req, res) => {
       }
     }
 
+    await safeAudit({
+      action: "ACADEMY_FEATURED_SUCCESS",
+      entityType: "academy",
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        returned: featured.length,
+        ids: featured.map((x) => x.id),
+      },
+    });
+
     res.json({ success: true, academies: featured });
   } catch (err) {
     console.error("featured academies error", err);
+    await safeAudit({
+      action: "ACADEMY_FEATURED_ERROR",
+      entityType: "academy",
+      metadata: { ...baseMeta(req), error: err?.message || String(err) },
+    });
     res.status(500).json({
       message: "Failed to load featured academies",
       error: process.env.NODE_ENV === "development" ? err.message : undefined,
@@ -164,19 +235,57 @@ router.delete(
     }
 
     try {
+      await safeAudit({
+        actorUserId: req.user?.id,
+        action: "ACADEMY_DELETE_ATTEMPT",
+        entityType: "academy",
+        entityId: id,
+        metadata: { ...baseMeta(req) },
+      });
+
       await prisma.academy.delete({ where: { id } });
+
+      await safeAudit({
+        actorUserId: req.user?.id,
+        action: "ACADEMY_DELETE_SUCCESS",
+        entityType: "academy",
+        entityId: id,
+        metadata: { ...baseMeta(req) },
+      });
+
       return res.status(204).send();
     } catch (e) {
       if (e.code === "P2025") {
+        await safeAudit({
+          actorUserId: req.user?.id,
+          action: "ACADEMY_DELETE_NOT_FOUND",
+          entityType: "academy",
+          entityId: id,
+          metadata: { ...baseMeta(req) },
+        });
         return res.status(404).json({ message: "Academy not found" });
       }
       if (e.code === "P2003") {
+        await safeAudit({
+          actorUserId: req.user?.id,
+          action: "ACADEMY_DELETE_CONFLICT",
+          entityType: "academy",
+          entityId: id,
+          metadata: { ...baseMeta(req), reason: "Related programs/training groups" },
+        });
         return res.status(409).json({
           message:
             "Cannot delete academy because it has related programs/training groups. Deactivate it (isActive=false) instead.",
         });
       }
       console.error("Delete academy error:", e);
+      await safeAudit({
+        actorUserId: req.user?.id,
+        action: "ACADEMY_DELETE_ERROR",
+        entityType: "academy",
+        entityId: id,
+        metadata: { ...baseMeta(req), error: e?.message || String(e) },
+      });
       return res.status(500).json({ message: "Failed to delete academy" });
     }
   }
@@ -201,21 +310,59 @@ router.patch(
     if (typeof req.body.city === "string") req.body.city = req.body.city.trim();
 
     try {
+      await safeAudit({
+        actorUserId: req.user?.id,
+        action: "ACADEMY_UPDATE_ATTEMPT",
+        entityType: "academy",
+        entityId: id,
+        metadata: { ...baseMeta(req), patchKeys: Object.keys(req.body || {}) },
+      });
+
       const updated = await prisma.academy.update({
         where: { id },
         data: req.body,
       });
+
+      await safeAudit({
+        actorUserId: req.user?.id,
+        action: "ACADEMY_UPDATE_SUCCESS",
+        entityType: "academy",
+        entityId: id,
+        metadata: { ...baseMeta(req) },
+      });
+
       return res.json(updated);
     } catch (e) {
       if (e.code === "P2002") {
+        await safeAudit({
+          actorUserId: req.user?.id,
+          action: "ACADEMY_UPDATE_CONFLICT",
+          entityType: "academy",
+          entityId: id,
+          metadata: { ...baseMeta(req), reason: "Unique name+city" },
+        });
         return res.status(409).json({
           message: "An academy with this name already exists in this city.",
         });
       }
       if (e.code === "P2025") {
+        await safeAudit({
+          actorUserId: req.user?.id,
+          action: "ACADEMY_UPDATE_NOT_FOUND",
+          entityType: "academy",
+          entityId: id,
+          metadata: { ...baseMeta(req) },
+        });
         return res.status(404).json({ message: "Academy not found" });
       }
       console.error("Update academy error:", e);
+      await safeAudit({
+        actorUserId: req.user?.id,
+        action: "ACADEMY_UPDATE_ERROR",
+        entityType: "academy",
+        entityId: id,
+        metadata: { ...baseMeta(req), error: e?.message || String(e) },
+      });
       return res.status(500).json({ message: "Failed to update academy" });
     }
   }
@@ -251,8 +398,15 @@ const sortSpec = (by, dir) => {
 // ---------------------------------------
 // GET /academies/filters
 // ---------------------------------------
-router.get("/filters", async (_req, res) => {
+router.get("/filters", async (req, res) => {
+  const t0 = Date.now();
   try {
+    await safeAudit({
+      action: "ACADEMY_FILTERS_REQUESTED",
+      entityType: "academy",
+      metadata: { ...baseMeta(req) },
+    });
+
     const citiesRows = await prisma.academy.findMany({
       distinct: ["city"],
       select: { city: true },
@@ -267,6 +421,17 @@ router.get("/filters", async (_req, res) => {
     const cities = citiesRows.map((r) => r.city).filter(Boolean);
     const countries = countriesRows.map((r) => r.countryCode).filter(Boolean);
 
+    await safeAudit({
+      action: "ACADEMY_FILTERS_SUCCESS",
+      entityType: "academy",
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        citiesCount: cities.length,
+        countriesCount: countries.length,
+      },
+    });
+
     res.json({
       cities,
       countries,
@@ -275,6 +440,11 @@ router.get("/filters", async (_req, res) => {
     });
   } catch (e) {
     console.error("filters error", e);
+    await safeAudit({
+      action: "ACADEMY_FILTERS_ERROR",
+      entityType: "academy",
+      metadata: { ...baseMeta(req), durationMs: Date.now() - t0, error: e?.message || String(e) },
+    });
     res.status(500).json({ message: "Failed to load filters" });
   }
 });
@@ -283,6 +453,7 @@ router.get("/filters", async (_req, res) => {
 // GET /academies (list)
 // ---------------------------------------
 router.get("/", async (req, res) => {
+  const t0 = Date.now();
   try {
     const {
       city,
@@ -295,6 +466,23 @@ router.get("/", async (req, res) => {
       sortBy = "name",
       sortDir = "asc",
     } = req.query;
+
+    await safeAudit({
+      action: "ACADEMY_LIST_REQUESTED",
+      entityType: "academy",
+      metadata: {
+        ...baseMeta(req),
+        city: city ?? null,
+        country: country ?? null,
+        status: status ?? null,
+        hasPrograms: hasPrograms ?? null,
+        q: q ?? null,
+        page: Number(page),
+        pageSize: Number(pageSize),
+        sortBy,
+        sortDir,
+      },
+    });
 
     const isActive = mapStatus(status);
     const hp = mapHasPrograms(hasPrograms);
@@ -347,9 +535,27 @@ router.get("/", async (req, res) => {
       updatedAt: a.updatedAt,
     }));
 
+    await safeAudit({
+      action: "ACADEMY_LIST_SUCCESS",
+      entityType: "academy",
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        total,
+        returned: data.length,
+        page: p,
+        pageSize: take,
+      },
+    });
+
     res.json({ page: p, pageSize: take, total, data });
   } catch (e) {
     console.error("list academies error", e);
+    await safeAudit({
+      action: "ACADEMY_LIST_ERROR",
+      entityType: "academy",
+      metadata: { ...baseMeta(req), durationMs: Date.now() - t0, error: e?.message || String(e) },
+    });
     res.status(500).json({ message: "Failed to load academies" });
   }
 });
@@ -365,14 +571,34 @@ router.get("/:id", async (req, res) => {
   }
 
   try {
+    await safeAudit({
+      action: "ACADEMY_GET_REQUESTED",
+      entityType: "academy",
+      entityId: id,
+      metadata: { ...baseMeta(req) },
+    });
+
     const a = await prisma.academy.findUnique({
       where: { id },
       include: { _count: { select: { programs: true } } },
     });
 
     if (!a) {
+      await safeAudit({
+        action: "ACADEMY_GET_NOT_FOUND",
+        entityType: "academy",
+        entityId: id,
+        metadata: { ...baseMeta(req) },
+      });
       return res.status(404).json({ message: "Academy not found" });
     }
+
+    await safeAudit({
+      action: "ACADEMY_GET_SUCCESS",
+      entityType: "academy",
+      entityId: id,
+      metadata: { ...baseMeta(req) },
+    });
 
     res.json({
       id: a.id,
@@ -390,6 +616,12 @@ router.get("/:id", async (req, res) => {
     });
   } catch (e) {
     console.error("get academy error", e);
+    await safeAudit({
+      action: "ACADEMY_GET_ERROR",
+      entityType: "academy",
+      entityId: req.params?.id,
+      metadata: { ...baseMeta(req), error: e?.message || String(e) },
+    });
     res.status(500).json({ message: "Failed to load academy" });
   }
 });
