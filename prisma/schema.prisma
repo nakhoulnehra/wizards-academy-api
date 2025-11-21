@@ -172,3 +172,24 @@ model TrainingGroup {
   @@index([programId])
   @@unique([programId, name], name: "programId_name")
 }
+
+// Basic support request (user -> support)
+model SupportRequest {
+  id        String   @id @default(uuid()) @db.Uuid
+
+  // If the user is logged in, store their UUID (no relation; User model unchanged)
+  userId    String?  @db.Uuid
+
+  // Always capture a reply-to address
+  email     String
+
+  subject   String?
+  message   String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([email])
+  @@index([createdAt])
+}
