@@ -60,6 +60,95 @@ router.post(
   }
 );
 
+
+router.get("/featured", async (req, res) => {
+  try {
+    const limit = Math.max(1, Math.min(12, parseInt(req.query.limit) || 3));
+    const now = new Date();
+
+    const candidates = await prisma.program.findMany({
+      where: {
+        type: "ACADEMY",
+        startDate: { gte: now },
+        academy: { isActive: true },
+      },
+      orderBy: [{ startDate: "asc" }, { title: "asc" }],
+      take: limit * 10, // buffer to allow dedupe by academy
+      include: {
+        academy: {
+          select: {
+            id: true,
+            name: true,
+            city: true,
+            countryCode: true,
+            latitude: true,
+            longitude: true,
+            isActive: true,
+          },
+        },
+      },
+    });
+
+    const seenAcademies = new Set();
+    const featured = [];
+    for (const pr of candidates) {
+      if (!pr.academy || seenAcademies.has(pr.academyId)) continue;
+      seenAcademies.add(pr.academyId);
+
+      featured.push({
+        id: pr.academy.id,
+        name: pr.academy.name,
+        city: pr.academy.city,
+        countryCode: pr.academy.countryCode,
+        latitude: pr.academy.latitude,
+        longitude: pr.academy.longitude,
+        nextProgram: {
+          id: pr.id,
+          title: pr.title,
+          startDate: pr.startDate ? pr.startDate.toISOString().slice(0, 10) : null,
+          price: pr.price?.toString() ?? null,
+          currency: pr.currency,
+        },
+      });
+
+      if (featured.length >= limit) break;
+    }
+
+    if (featured.length < limit) {
+      const remaining = limit - featured.length;
+
+      const fillers = await prisma.academy.findMany({
+        where: {
+          isActive: true,
+          id: { notIn: Array.from(seenAcademies) },
+        },
+        orderBy: { name: "asc" },
+        take: remaining,
+      });
+
+      for (const ac of fillers) {
+        featured.push({
+          id: ac.id,
+          name: ac.name,
+          city: ac.city,
+          countryCode: ac.countryCode,
+          latitude: ac.latitude,
+          longitude: ac.longitude,
+          nextProgram: null, // no upcoming ACADEMY program
+        });
+      }
+    }
+
+    res.json({ success: true, academies: featured });
+  } catch (err) {
+    console.error("featured academies error", err);
+    res.status(500).json({
+      message: "Failed to load featured academies",
+      error: process.env.NODE_ENV === "development" ? err.message : undefined,
+    });
+  }
+});
+
 // ---------------------------------------
 // DELETE /academies/:id  (ADMIN & SUPPORT)
 // ---------------------------------------
