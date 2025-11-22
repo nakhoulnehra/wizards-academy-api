@@ -121,6 +121,7 @@ router.get("/featured", async (req, res) => {
       metadata: { ...baseMeta(req), limit },
     });
 
+    // 1) find upcoming ACADEMY programs, including their academies
     const candidates = await prisma.program.findMany({
       where: {
         type: "ACADEMY",
@@ -131,14 +132,8 @@ router.get("/featured", async (req, res) => {
       take: limit * 10, // buffer to allow dedupe by academy
       include: {
         academy: {
-          select: {
-            id: true,
-            name: true,
-            city: true,
-            countryCode: true,
-            latitude: true,
-            longitude: true,
-            isActive: true,
+          include: {
+            _count: { select: { programs: true } },
           },
         },
       },
@@ -146,6 +141,8 @@ router.get("/featured", async (req, res) => {
 
     const seenAcademies = new Set();
     const featured = [];
+
+    // 2) first fill with academies that have upcoming programs
     for (const pr of candidates) {
       if (!pr.academy || seenAcademies.has(pr.academyId)) continue;
       seenAcademies.add(pr.academyId);
@@ -157,10 +154,16 @@ router.get("/featured", async (req, res) => {
         countryCode: pr.academy.countryCode,
         latitude: pr.academy.latitude,
         longitude: pr.academy.longitude,
+        addressLine1: pr.academy.addressLine1 || null,
+        phone: pr.academy.phone || null,
+        isActive: pr.academy.isActive,
+        programCount: pr.academy._count?.programs ?? 0,
         nextProgram: {
           id: pr.id,
           title: pr.title,
-          startDate: pr.startDate ? pr.startDate.toISOString().slice(0, 10) : null,
+          startDate: pr.startDate
+            ? pr.startDate.toISOString().slice(0, 10)
+            : null,
           price: pr.price?.toString() ?? null,
           currency: pr.currency,
         },
@@ -169,6 +172,7 @@ router.get("/featured", async (req, res) => {
       if (featured.length >= limit) break;
     }
 
+    // 3) if we still need more, fill with other active academies (no upcoming ACADEMY program)
     if (featured.length < limit) {
       const remaining = limit - featured.length;
 
@@ -179,6 +183,9 @@ router.get("/featured", async (req, res) => {
         },
         orderBy: { name: "asc" },
         take: remaining,
+        include: {
+          _count: { select: { programs: true } },
+        },
       });
 
       for (const ac of fillers) {
@@ -189,7 +196,11 @@ router.get("/featured", async (req, res) => {
           countryCode: ac.countryCode,
           latitude: ac.latitude,
           longitude: ac.longitude,
-          nextProgram: null, // no upcoming ACADEMY program
+          addressLine1: ac.addressLine1 || null,
+          phone: ac.phone || null,
+          isActive: ac.isActive,
+          programCount: ac._count?.programs ?? 0,
+          nextProgram: null,
         });
       }
     }
@@ -271,7 +282,10 @@ router.delete(
           action: "ACADEMY_DELETE_CONFLICT",
           entityType: "academy",
           entityId: id,
-          metadata: { ...baseMeta(req), reason: "Related programs/training groups" },
+          metadata: {
+            ...baseMeta(req),
+            reason: "Related programs/training groups",
+          },
         });
         return res.status(409).json({
           message:
@@ -443,7 +457,11 @@ router.get("/filters", async (req, res) => {
     await safeAudit({
       action: "ACADEMY_FILTERS_ERROR",
       entityType: "academy",
-      metadata: { ...baseMeta(req), durationMs: Date.now() - t0, error: e?.message || String(e) },
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        error: e?.message || String(e),
+      },
     });
     res.status(500).json({ message: "Failed to load filters" });
   }
@@ -554,7 +572,11 @@ router.get("/", async (req, res) => {
     await safeAudit({
       action: "ACADEMY_LIST_ERROR",
       entityType: "academy",
-      metadata: { ...baseMeta(req), durationMs: Date.now() - t0, error: e?.message || String(e) },
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        error: e?.message || String(e),
+      },
     });
     res.status(500).json({ message: "Failed to load academies" });
   }
