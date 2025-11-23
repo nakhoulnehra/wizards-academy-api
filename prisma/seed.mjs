@@ -444,7 +444,6 @@ async function seedPrograms({ academies, ageGroups }) {
         academyId: academies[p.academy].id,
         ageGroupId: ageGroups[p.ageGroup].id,
         type: p.type,
-        title: p.title,
         description: p.description,
         season: p.season,
         startDate: p.startDate,
