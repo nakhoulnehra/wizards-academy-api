@@ -2,6 +2,7 @@
 const express = require("express");
 const router = express.Router();
 const prisma = require("../prismaClient");
+const { requireAuth, requireRoles } = require("../middleware/auth"); // ✅ added
 
 // ─────────────────────────────────────────────
 // helpers (existing)
@@ -270,6 +271,7 @@ router.get("/search", async (req, res) => {
     res.status(500).json({ message: "Failed to search programs" });
   }
 });
+
 // ─────────────────────────────────────────────
 // GET /programs/by-academy/:academyId
 // Optional: ?type=Academy / Clinic / Tournament
@@ -342,5 +344,261 @@ router.get("/by-academy/:academyId", async (req, res) => {
     res.status(500).json({ message: "Failed to load programs for academy" });
   }
 });
+
+// -----------------------------------------------------
+// POST /admin/programs/:academyId
+// Create a program for a specific academy
+// -----------------------------------------------------
+router.post(
+  "/admin/programs/:academyId",
+  requireAuth,
+  requireRoles(["ADMIN"]),
+  async (req, res) => {
+    try {
+      const { academyId } = req.params;
+      const {
+        title,
+        description,
+        startDate,
+        endDate,
+        ageGroupCode, // <- from frontend dropdown
+        type,
+        price,
+        currency,
+      } = req.body;
+
+      if (!ageGroupCode) {
+        return res.status(400).json({ message: "ageGroupCode is required" });
+      }
+
+      const ageGroup = await prisma.ageGroup.findUnique({
+        where: { code: String(ageGroupCode) },
+      });
+
+      if (!ageGroup) {
+        return res.status(400).json({ message: "Invalid ageGroupCode" });
+      }
+
+      const program = await prisma.program.create({
+        data: {
+          academyId,
+          ageGroupId: ageGroup.id,
+          type: String(type).toUpperCase(),
+          title,
+          description,
+          startDate: startDate ? new Date(startDate) : null,
+          endDate: endDate ? new Date(endDate) : null,
+          price,
+          currency,
+        },
+      });
+
+      res.json({ success: true, program });
+    } catch (err) {
+      console.error("create program error", err);
+      res.status(500).json({ message: "Failed to create program" });
+    }
+  }
+);
+// -----------------------------------------------------
+// POST /admin/programs/:academyId
+// Create a program for a specific academy
+// -----------------------------------------------------
+router.post(
+  "/admin/programs/:academyId",
+  requireAuth,
+  requireRoles(["ADMIN"]),
+  async (req, res) => {
+    try {
+      const { academyId } = req.params;
+      const {
+        title,
+        description,
+        startDate,
+        endDate,
+        ageGroupCode, // <- from frontend dropdown
+        type,
+        price,
+        currency,
+      } = req.body;
+
+      if (!ageGroupCode) {
+        return res.status(400).json({ message: "ageGroupCode is required" });
+      }
+
+      const ageGroup = await prisma.ageGroup.findUnique({
+        where: { code: String(ageGroupCode) },
+      });
+
+      if (!ageGroup) {
+        return res.status(400).json({ message: "Invalid ageGroupCode" });
+      }
+
+      const program = await prisma.program.create({
+        data: {
+          academyId,
+          ageGroupId: ageGroup.id,
+          type: String(type).toUpperCase(),
+          title,
+          description,
+          startDate: startDate ? new Date(startDate) : null,
+          endDate: endDate ? new Date(endDate) : null,
+          price,
+          currency,
+        },
+      });
+
+      res.json({ success: true, program });
+    } catch (err) {
+      console.error("create program error", err);
+      res.status(500).json({ message: "Failed to create program" });
+    }
+  }
+);
+
+// -----------------------------------------------------
+// GET /admin/programs/:programId  (admin)
+// Fetch a single program for editing
+// -----------------------------------------------------
+router.get(
+  "/admin/programs/:programId",
+  requireAuth,
+  requireRoles(["ADMIN"]),
+  async (req, res) => {
+    const { programId } = req.params;
+
+    try {
+      const program = await prisma.program.findUnique({
+        where: { id: programId },
+        include: {
+          academy: { select: { id: true, name: true } },
+          ageGroup: { select: { code: true } },
+        },
+      });
+
+      if (!program) {
+        return res.status(404).json({ message: "Program not found" });
+      }
+
+      const payload = {
+        id: program.id,
+        academyId: program.academyId,
+        academyName: program.academy?.name ?? null,
+        title: program.title,
+        description: program.description,
+        type: program.type, // "ACADEMY" | "CLINIC" | "TOURNAMENT"
+        ageGroupCode: program.ageGroup?.code ?? null,
+        season: program.season,
+        startDate: program.startDate
+          ? program.startDate.toISOString().slice(0, 10)
+          : null,
+        endDate: program.endDate
+          ? program.endDate.toISOString().slice(0, 10)
+          : null,
+        price: program.price?.toString() ?? null,
+        currency: program.currency,
+      };
+
+      res.json({ success: true, program: payload });
+    } catch (err) {
+      console.error("get program error", err);
+      res.status(500).json({ message: "Failed to load program" });
+    }
+  }
+);
+
+// -----------------------------------------------------
+// PUT /admin/programs/:programId  (admin)
+// Update an existing program
+// -----------------------------------------------------
+router.put(
+  "/admin/programs/:programId",
+  requireAuth,
+  requireRoles(["ADMIN"]),
+  async (req, res) => {
+    const { programId } = req.params;
+    const {
+      title,
+      description,
+      startDate,
+      endDate,
+      ageGroupCode,
+      type,
+      price,
+      currency,
+    } = req.body;
+
+    try {
+      if (!ageGroupCode) {
+        return res.status(400).json({ message: "ageGroupCode is required" });
+      }
+
+      const ageGroup = await prisma.ageGroup.findUnique({
+        where: { code: String(ageGroupCode) },
+      });
+
+      if (!ageGroup) {
+        return res.status(400).json({ message: "Invalid ageGroupCode" });
+      }
+
+      const program = await prisma.program.update({
+        where: { id: programId },
+        data: {
+          title,
+          description,
+          startDate: startDate ? new Date(startDate) : null,
+          endDate: endDate ? new Date(endDate) : null,
+          ageGroupId: ageGroup.id,
+          type: String(type).toUpperCase(),
+          price,
+          currency,
+        },
+      });
+
+      res.json({ success: true, program });
+    } catch (err) {
+      console.error("update program error", err);
+      if (err.code === "P2025") {
+        // Prisma "record not found"
+        return res.status(404).json({ message: "Program not found" });
+      }
+      res.status(500).json({ message: "Failed to update program" });
+    }
+  }
+);
+
+// -----------------------------------------------------
+// DELETE /admin/programs/:programId  (admin)
+// Delete a program (and its training groups)
+// -----------------------------------------------------
+router.delete(
+  "/admin/programs/:programId",
+  requireAuth,
+  requireRoles(["ADMIN"]),
+  async (req, res) => {
+    const { programId } = req.params;
+
+    try {
+      // Delete training groups first to satisfy FK constraints
+      await prisma.trainingGroup.deleteMany({
+        where: { programId },
+      });
+
+      await prisma.program.delete({
+        where: { id: programId },
+      });
+
+      res.json({ success: true });
+    } catch (err) {
+      console.error("delete program error", err);
+      if (err.code === "P2025") {
+        return res.status(404).json({ message: "Program not found" });
+      }
+      res.status(500).json({ message: "Failed to delete program" });
+    }
+  }
+);
+
+module.exports = router;
 
 module.exports = router;
