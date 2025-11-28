@@ -599,6 +599,62 @@ router.delete(
   }
 );
 
-module.exports = router;
+// ─────────────────────────────────────────────
+// GET /programs/:programId   (public)
+// Detailed info for one program
+// ─────────────────────────────────────────────
+router.get("/:programId", async (req, res) => {
+  const { programId } = req.params;
+
+  if (!programId || typeof programId !== "string") {
+    return res.status(400).json({ message: "Invalid programId" });
+  }
+
+  try {
+    const program = await prisma.program.findUnique({
+      where: { id: programId },
+      include: {
+        academy: {
+          select: { id: true, name: true, city: true, countryCode: true },
+        },
+        ageGroup: {
+          select: { code: true, minAge: true, maxAge: true },
+        },
+      },
+    });
+
+    if (!program) {
+      return res.status(404).json({ message: "Program not found" });
+    }
+
+    const payload = {
+      id: program.id,
+      title: program.title,
+      description: program.description,
+      type: toTitle(program.type),
+      academyId: program.academyId,
+      academyName: program.academy?.name ?? null,
+      location: program.academy?.city ?? null,
+      countryCode: program.academy?.countryCode ?? null,
+      ageGroup: program.ageGroup?.code ?? null,
+      minAge: program.ageGroup?.minAge ?? null,
+      maxAge: program.ageGroup?.maxAge ?? null,
+      season: program.season,
+      startDate: program.startDate
+        ? program.startDate.toISOString().slice(0, 10)
+        : null,
+      endDate: program.endDate
+        ? program.endDate.toISOString().slice(0, 10)
+        : null,
+      price: program.price?.toString() ?? null,
+      currency: program.currency,
+    };
+
+    return res.json({ success: true, program: payload });
+  } catch (err) {
+    console.error("public get program error", err);
+    return res.status(500).json({ message: "Failed to load program" });
+  }
+});
 
 module.exports = router;
