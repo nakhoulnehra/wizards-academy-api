@@ -2,7 +2,8 @@
 const express = require("express");
 const router = express.Router();
 const prisma = require("../prismaClient");
-const { requireAuth, requireRoles } = require("../middleware/auth"); // ✅ added
+const { requireAuth, requireRoles } = require("../middleware/auth");
+const { validationCursor } = require("../validators/cursor");
 
 // ─────────────────────────────────────────────
 // helpers (existing)
@@ -356,61 +357,13 @@ router.post(
   async (req, res) => {
     try {
       const { academyId } = req.params;
-      const {
-        title,
-        description,
-        startDate,
-        endDate,
-        ageGroupCode, // <- from frontend dropdown
-        type,
-        price,
-        currency,
-      } = req.body;
 
-      if (!ageGroupCode) {
-        return res.status(400).json({ message: "ageGroupCode is required" });
+      // Validate request body
+      const errors = validationCursor("program:create", req.body);
+      if (errors.length > 0) {
+        return res.status(400).json({ errors });
       }
 
-      const ageGroup = await prisma.ageGroup.findUnique({
-        where: { code: String(ageGroupCode) },
-      });
-
-      if (!ageGroup) {
-        return res.status(400).json({ message: "Invalid ageGroupCode" });
-      }
-
-      const program = await prisma.program.create({
-        data: {
-          academyId,
-          ageGroupId: ageGroup.id,
-          type: String(type).toUpperCase(),
-          title,
-          description,
-          startDate: startDate ? new Date(startDate) : null,
-          endDate: endDate ? new Date(endDate) : null,
-          price,
-          currency,
-        },
-      });
-
-      res.json({ success: true, program });
-    } catch (err) {
-      console.error("create program error", err);
-      res.status(500).json({ message: "Failed to create program" });
-    }
-  }
-);
-// -----------------------------------------------------
-// POST /admin/programs/:academyId
-// Create a program for a specific academy
-// -----------------------------------------------------
-router.post(
-  "/admin/programs/:academyId",
-  requireAuth,
-  requireRoles(["ADMIN"]),
-  async (req, res) => {
-    try {
-      const { academyId } = req.params;
       const {
         title,
         description,
@@ -517,6 +470,13 @@ router.put(
   requireRoles(["ADMIN"]),
   async (req, res) => {
     const { programId } = req.params;
+
+    // Validate request body
+    const errors = validationCursor("program:update", req.body);
+    if (errors.length > 0) {
+      return res.status(400).json({ errors });
+    }
+
     const {
       title,
       description,

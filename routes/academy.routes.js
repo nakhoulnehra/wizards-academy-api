@@ -8,10 +8,7 @@ const {
   requireStaff,
   requireRoles,
 } = require("../middleware/auth");
-const {
-  validateCreateAcademy,
-  validateUpdateAcademy,
-} = require("../validators/academy.validator");
+const { validationCursor } = require("../validators/cursor");
 
 // ─────────────────────────────────────────────
 // audit helpers (non-blocking)
@@ -38,9 +35,13 @@ router.post(
   "/",
   requireAuth,
   requireStaff,
-  validateCreateAcademy,
   async (req, res) => {
     try {
+      const errors = validationCursor("academy:create", req.body);
+      if (errors.length > 0) {
+        return res.status(400).json({ errors });
+      }
+
       const {
         name,
         city,
@@ -312,12 +313,16 @@ router.patch(
   "/:id",
   requireAuth,
   requireRoles(["ADMIN", "SUPPORT"]),
-  validateUpdateAcademy,
   async (req, res) => {
     const { id } = req.params; // UUID string
 
     if (!id || typeof id !== "string") {
       return res.status(400).json({ message: "Invalid id" });
+    }
+
+    const errors = validationCursor("academy:update", req.body);
+    if (errors.length > 0) {
+      return res.status(400).json({ errors });
     }
 
     if (typeof req.body.name === "string") req.body.name = req.body.name.trim();
