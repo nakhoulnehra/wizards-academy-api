@@ -24,6 +24,7 @@ model User {
   emailVerifications EmailVerification[]
   passwordResets     PasswordReset[]
   invitesSent        StaffInvite[]       @relation("InvitedBy")
+  programRegistrations ProgramRegistration[]
 }
 
 model EmailVerification {
@@ -78,11 +79,10 @@ model AuditLog {
   @@index([actorUserId, createdAt])
 }
 
+/* ------------ Enums ------------ */
+
 enum Role {
   ADMIN
-  COACH
-  CLINIC
-  SUPPORT
   CLIENT
 }
 
@@ -100,14 +100,14 @@ enum StaffRole {
   SUPPORT
 }
 
-// ---------- Enums ----------
+// Only ACADEMY + CLINIC now
 enum ProgramType {
   ACADEMY
   CLINIC
-  TOURNAMENT
 }
 
-// ---------- Models ----------
+/* ------------ Domain Models ------------ */
+
 model Academy {
   id           String    @id @default(uuid())
   name         String
@@ -147,11 +147,13 @@ model Program {
   endDate     DateTime?
   price       Decimal      @db.Decimal(10, 2)
   currency    String       @db.VarChar(3)
+  capacity    Int?         // max number of players/spots for this program
   createdAt   DateTime     @default(now())
 
-  academy      Academy      @relation(fields: [academyId], references: [id])
-  ageGroup     AgeGroup     @relation(fields: [ageGroupId], references: [id])
+  academy        Academy        @relation(fields: [academyId], references: [id])
+  ageGroup       AgeGroup       @relation(fields: [ageGroupId], references: [id])
   trainingGroups TrainingGroup[]
+  registrations ProgramRegistration[]
 
   @@index([academyId])
   @@index([ageGroupId])
@@ -162,15 +164,29 @@ model Program {
 }
 
 model TrainingGroup {
-  id         String   @id @default(uuid())
-  programId  String
-  name       String
-  capacity   Int?
+  id        String   @id @default(uuid())
+  programId String
+  name      String
+  capacity  Int?
 
-  program    Program  @relation(fields: [programId], references: [id])
+  program   Program  @relation(fields: [programId], references: [id])
 
   @@index([programId])
   @@unique([programId, name], name: "programId_name")
+}
+
+model ProgramRegistration {
+  id        String   @id @default(uuid())
+  programId String
+  userId    String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  program   Program  @relation(fields: [programId], references: [id])
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([programId])
+  @@index([userId])
+  @@unique([programId, userId])
 }
 
 // Basic support request (user -> support)
