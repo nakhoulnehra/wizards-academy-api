@@ -2,7 +2,7 @@
 const express = require("express");
 const router = express.Router();
 const prisma = require("../prismaClient");
-const { requireAuth, requireRoles } = require("../middleware/auth");
+const { requireAuth, requireRoles, attachUserIfPresent } = require("../middleware/auth");
 const { validationCursor } = require("../validators/cursor");
 
 // ─────────────────────────────────────────────
@@ -100,7 +100,7 @@ router.get("/filters", async (req, res) => {
 // GET /programs/recent
 // ?limit=3 (optional, defaults to 3)
 // ─────────────────────────────────────────────
-router.get("/recent", async (req, res) => {
+router.get("/recent", attachUserIfPresent, async (req, res) => {
   const t0 = Date.now();
   try {
     const limit = Math.max(1, Math.min(100, parseInt(req.query.limit) || 3));
@@ -185,7 +185,7 @@ router.get("/recent", async (req, res) => {
 // GET /programs/search
 // ?city=Beirut&ageGroup=U14&type=Academy&page=1&pageSize=12&sortBy=startDate&sortDir=desc
 // ─────────────────────────────────────────────
-router.get("/search", async (req, res) => {
+router.get("/search", attachUserIfPresent, async (req, res) => {
   const t0 = Date.now();
   try {
     const {
@@ -305,7 +305,7 @@ router.get("/search", async (req, res) => {
 // GET /programs/by-academy/:academyId
 // Optional: ?type=Academy / Clinic
 // ─────────────────────────────────────────────
-router.get("/by-academy/:academyId", async (req, res) => {
+router.get("/by-academy/:academyId", attachUserIfPresent, async (req, res) => {
   const t0 = Date.now();
   const { academyId } = req.params;
   const { type } = req.query;
