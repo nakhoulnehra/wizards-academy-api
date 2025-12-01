@@ -71,6 +71,8 @@ router.get("/", requireAuth, requireStaff, async (req, res) => {
       subject: r.subject || null,
       message: r.message,
       createdAt: r.createdAt,
+      adminReply: r.adminReply || null,
+      repliedAt: r.repliedAt || null,
     }));
 
     return res.json({ success: true, data: items });
@@ -82,7 +84,7 @@ router.get("/", requireAuth, requireStaff, async (req, res) => {
 
 /**
  * POST /support/:id/reply
- * Admin/support only – NO EMAIL, just log the reply
+ * Admin/support only – save reply so user can see it
  */
 router.post("/:id/reply", requireAuth, requireStaff, async (req, res) => {
   try {
@@ -99,17 +101,78 @@ router.post("/:id/reply", requireAuth, requireStaff, async (req, res) => {
       return res.status(404).json({ message: "Support request not found" });
     }
 
-    console.log("Admin reply to support request:");
-    console.log("To:", item.email);
-    console.log("Reply:", reply);
+    const updated = await prisma.supportRequest.update({
+      where: { id: req.params.id },
+      data: {
+        adminReply: reply,
+        repliedAt: new Date(),
+        repliedByUserId: req.user?.id || null,
+      },
+    });
+
+    // (Optional) still log it on the server
+    console.log("Admin reply saved for support request:", updated.id);
 
     return res.json({
       success: true,
-      message: "Reply recorded (no email sent)",
+      message: "Reply saved",
+      data: {
+        id: updated.id,
+        email: updated.email,
+        subject: updated.subject,
+        message: updated.message,
+        adminReply: updated.adminReply,
+        createdAt: updated.createdAt,
+        repliedAt: updated.repliedAt,
+      },
     });
   } catch (err) {
     console.error("Reply to support request error:", err);
     return res.status(500).json({ message: "Failed to record reply" });
+  }
+});
+/**
+ * GET /support/my
+ * Authenticated client – list their own support requests + replies
+ */
+router.get("/my", requireAuth, async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    // Fetch user's email (so we can match old messages that only stored email)
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true },
+    });
+
+    const where = {
+      OR: [
+        { userId: userId }, // requests tied to their userId
+        { email: user?.email || undefined }, // or same email
+      ],
+    };
+
+    const requests = await prisma.supportRequest.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+    });
+
+    const data = requests.map((r) => ({
+      id: r.id,
+      email: r.email,
+      subject: r.subject || null,
+      message: r.message,
+      createdAt: r.createdAt,
+      adminReply: r.adminReply || null,
+      repliedAt: r.repliedAt || null,
+    }));
+
+    return res.json({ success: true, data });
+  } catch (err) {
+    console.error("List my support requests error:", err);
+    return res
+      .status(500)
+      .json({ message: "Failed to load your support messages" });
   }
 });
 
