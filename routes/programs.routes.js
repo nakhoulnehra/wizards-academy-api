@@ -736,6 +736,93 @@ router.post("/:programId/register", requireAuth, async (req, res) => {
   }
 });
 
+router.get("/me/enrolled", requireAuth, async (req, res) => {
+  const t0 = Date.now();
+  const user = req.user;
+
+  try {
+    await safeAudit({
+      action: "PROGRAMS_ENROLLED_ME_REQUESTED",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+      },
+    });
+
+    // Pull registrations for this user + the related program / academy / ageGroup
+    const registrations = await prisma.programRegistration.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: "desc" },
+      include: {
+        program: {
+          include: {
+            academy: { select: { city: true, name: true } },
+            ageGroup: { select: { code: true } },
+          },
+        },
+      },
+    });
+
+    const data = registrations
+      .filter((r) => !!r.program)
+      .map((r) => {
+        const p = r.program;
+
+        return {
+          registrationId: r.id,
+          registeredAt: r.createdAt.toISOString(),
+          id: p.id,
+          title: p.title,
+          description: p.description,
+          location: p.academy?.city ?? null,
+          academyName: p.academy?.name ?? null,
+          ageGroup: p.ageGroup?.code ?? null,
+          type: toTitle(p.type),
+          season: p.season,
+          startDate: p.startDate
+            ? p.startDate.toISOString().slice(0, 10)
+            : null,
+          endDate: p.endDate ? p.endDate.toISOString().slice(0, 10) : null,
+          price: p.price?.toString() ?? null,
+          currency: p.currency,
+          slug: slugify(`${p.title}-${p.season ?? ""}` || p.title),
+        };
+      });
+
+    await safeAudit({
+      action: "PROGRAMS_ENROLLED_ME_SUCCESS",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        count: data.length,
+        programIds: data.map((x) => x.id),
+      },
+    });
+
+    return res.json({ success: true, data });
+  } catch (err) {
+    console.error("programs me/enrolled error", err);
+
+    await safeAudit({
+      action: "PROGRAMS_ENROLLED_ME_ERROR",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        error: err?.message || String(err),
+      },
+    });
+
+    return res
+      .status(500)
+      .json({ message: "Failed to load enrolled programs" });
+  }
+});
+
 // ─────────────────────────────────────────────
 // GET /programs/:programId   (public)
 // Detailed info for one program
