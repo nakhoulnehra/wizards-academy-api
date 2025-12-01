@@ -823,6 +823,98 @@ router.get("/me/enrolled", requireAuth, async (req, res) => {
   }
 });
 
+router.get("/me/fees", requireAuth, async (req, res) => {
+  const t0 = Date.now();
+  const user = req.user;
+
+  try {
+    await safeAudit({
+      action: "PROGRAMS_FEES_ME_REQUESTED",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+      },
+    });
+
+    const registrations = await prisma.programRegistration.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: "desc" },
+      include: {
+        program: true,
+      },
+    });
+
+    const items = [];
+    const totalsCents = {};
+
+    for (const r of registrations) {
+      const p = r.program;
+      if (!p || p.price == null) continue;
+
+      const priceStr = p.price.toString();
+      const priceNumber = Number(priceStr);
+      if (!Number.isFinite(priceNumber)) continue;
+
+      const cents = Math.round(priceNumber * 100);
+      const currency = p.currency || "UNK";
+
+      if (!totalsCents[currency]) totalsCents[currency] = 0;
+      totalsCents[currency] += cents;
+
+      items.push({
+        registrationId: r.id,
+        programId: p.id,
+        title: p.title,
+        type: toTitle(p.type),
+        season: p.season,
+        price: priceStr,
+        currency: p.currency,
+      });
+    }
+
+    const totalsByCurrency = Object.entries(totalsCents).map(
+      ([currency, cents]) => ({
+        currency,
+        total: (cents / 100).toFixed(2),
+      })
+    );
+
+    await safeAudit({
+      action: "PROGRAMS_FEES_ME_SUCCESS",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        count: items.length,
+        currencies: totalsByCurrency.map((t) => t.currency),
+      },
+    });
+
+    return res.json({
+      success: true,
+      items,
+      totalsByCurrency,
+    });
+  } catch (err) {
+    console.error("programs me/fees error", err);
+
+    await safeAudit({
+      action: "PROGRAMS_FEES_ME_ERROR",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        error: err?.message || String(err),
+      },
+    });
+
+    return res.status(500).json({ message: "Failed to load due fees" });
+  }
+});
+
 // ─────────────────────────────────────────────
 // GET /programs/:programId   (public)
 // Detailed info for one program
