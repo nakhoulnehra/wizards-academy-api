@@ -2,7 +2,7 @@
 const express = require("express");
 const router = express.Router();
 const prisma = require("../prismaClient");
-const { requireAuth, requireRoles } = require("../middleware/auth");
+const { requireAuth, requireRoles, attachUserIfPresent } = require("../middleware/auth");
 const { validationCursor } = require("../validators/cursor");
 
 // ─────────────────────────────────────────────
@@ -13,7 +13,7 @@ const toTitle = (s) =>
 const mapTypeIn = (t) => {
   if (!t) return undefined;
   const v = String(t).toUpperCase();
-  return ["ACADEMY", "CLINIC", "TOURNAMENT"].includes(v) ? v : undefined;
+  return ["ACADEMY", "CLINIC"].includes(v) ? v : undefined;
 };
 const slugify = (str) =>
   String(str)
@@ -66,7 +66,7 @@ router.get("/filters", async (req, res) => {
     });
     const ageGroups = ag.map((x) => x.code);
 
-    const types = ["Academy", "Clinic", "Tournament"];
+    const types = ["Academy", "Clinic"];
 
     await safeAudit({
       action: "PROGRAM_FILTERS_SUCCESS",
@@ -100,10 +100,11 @@ router.get("/filters", async (req, res) => {
 // GET /programs/recent
 // ?limit=3 (optional, defaults to 3)
 // ─────────────────────────────────────────────
-router.get("/recent", async (req, res) => {
+router.get("/recent", attachUserIfPresent, async (req, res) => {
   const t0 = Date.now();
   try {
     const limit = Math.max(1, Math.min(100, parseInt(req.query.limit) || 3));
+    const userId = req.user?.id || null;
 
     await safeAudit({
       action: "PROGRAMS_RECENT_REQUESTED",
@@ -117,6 +118,14 @@ router.get("/recent", async (req, res) => {
       include: {
         academy: { select: { city: true, name: true } },
         ageGroup: { select: { code: true } },
+        ...(userId
+          ? {
+              registrations: {
+                where: { userId },
+                select: { id: true },
+              },
+            }
+          : {}),
       },
     });
 
@@ -135,6 +144,10 @@ router.get("/recent", async (req, res) => {
       currency: pr.currency,
       createdAt: null,
       slug: slugify(`${pr.title}-${pr.season ?? ""}` || pr.title),
+      isRegistered:
+        userId && Array.isArray(pr.registrations) && pr.registrations.length > 0
+          ? true
+          : false,
     }));
 
     await safeAudit({
@@ -172,7 +185,7 @@ router.get("/recent", async (req, res) => {
 // GET /programs/search
 // ?city=Beirut&ageGroup=U14&type=Academy&page=1&pageSize=12&sortBy=startDate&sortDir=desc
 // ─────────────────────────────────────────────
-router.get("/search", async (req, res) => {
+router.get("/search", attachUserIfPresent, async (req, res) => {
   const t0 = Date.now();
   try {
     const {
@@ -184,6 +197,8 @@ router.get("/search", async (req, res) => {
       sortBy = "startDate",
       sortDir = "desc",
     } = req.query;
+
+    const userId = req.user?.id || null;
 
     await safeAudit({
       action: "PROGRAMS_SEARCH_REQUESTED",
@@ -197,6 +212,7 @@ router.get("/search", async (req, res) => {
         pageSize: Number(pageSize),
         sortBy,
         sortDir,
+        hasUser: !!userId,
       },
     });
 
@@ -228,6 +244,14 @@ router.get("/search", async (req, res) => {
         include: {
           academy: { select: { city: true, name: true } },
           ageGroup: { select: { code: true } },
+          ...(userId
+            ? {
+                registrations: {
+                  where: { userId },
+                  select: { id: true },
+                },
+              }
+            : {}),
         },
       }),
     ]);
@@ -242,6 +266,10 @@ router.get("/search", async (req, res) => {
       price: pr.price?.toString() ?? null,
       currency: pr.currency,
       slug: slugify(`${pr.title}-${pr.season ?? ""}` || pr.title),
+      isRegistered:
+        userId && Array.isArray(pr.registrations) && pr.registrations.length > 0
+          ? true
+          : false,
     }));
 
     await safeAudit({
@@ -275,9 +303,9 @@ router.get("/search", async (req, res) => {
 
 // ─────────────────────────────────────────────
 // GET /programs/by-academy/:academyId
-// Optional: ?type=Academy / Clinic / Tournament
+// Optional: ?type=Academy / Clinic
 // ─────────────────────────────────────────────
-router.get("/by-academy/:academyId", async (req, res) => {
+router.get("/by-academy/:academyId", attachUserIfPresent, async (req, res) => {
   const t0 = Date.now();
   const { academyId } = req.params;
   const { type } = req.query;
@@ -287,10 +315,12 @@ router.get("/by-academy/:academyId", async (req, res) => {
   }
 
   try {
+    const userId = req.user?.id || null;
+
     await safeAudit({
       action: "PROGRAMS_BY_ACADEMY_REQUESTED",
       entityType: "program",
-      metadata: { ...baseMeta(req), academyId, type: type ?? null },
+      metadata: { ...baseMeta(req), academyId, type: type ?? null, hasUser: !!userId },
     });
 
     const where = {
@@ -303,6 +333,14 @@ router.get("/by-academy/:academyId", async (req, res) => {
       orderBy: [{ startDate: "asc" }, { title: "asc" }],
       include: {
         ageGroup: { select: { code: true } },
+        ...(userId
+          ? {
+              registrations: {
+                where: { userId },
+                select: { id: true },
+              },
+            }
+          : {}),
       },
     });
 
@@ -317,6 +355,10 @@ router.get("/by-academy/:academyId", async (req, res) => {
       endDate: pr.endDate ? pr.endDate.toISOString().slice(0, 10) : null,
       price: pr.price?.toString() ?? null,
       currency: pr.currency,
+      isRegistered:
+        userId && Array.isArray(pr.registrations) && pr.registrations.length > 0
+          ? true
+          : false,
     }));
 
     await safeAudit({
@@ -439,7 +481,7 @@ router.get(
         academyName: program.academy?.name ?? null,
         title: program.title,
         description: program.description,
-        type: program.type, // "ACADEMY" | "CLINIC" | "TOURNAMENT"
+        type: program.type, // "ACADEMY" | "CLINIC"
         ageGroupCode: program.ageGroup?.code ?? null,
         season: program.season,
         startDate: program.startDate
@@ -558,6 +600,320 @@ router.delete(
     }
   }
 );
+
+router.post("/:programId/register", requireAuth, async (req, res) => {
+  const t0 = Date.now();
+  const { programId } = req.params;
+
+  try {
+    const user = req.user;
+
+    if (!user) {
+      return res.status(401).json({ message: "Unauthorized" });
+    }
+
+    if (user.role !== "CLIENT") {
+      return res
+        .status(403)
+        .json({ message: "Only clients can register for programs" });
+    }
+
+    if (!programId || typeof programId !== "string") {
+      return res.status(400).json({ message: "Invalid programId" });
+    }
+
+    await safeAudit({
+      action: "PROGRAM_REGISTER_REQUESTED",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+        programId,
+      },
+    });
+
+    // 1) Load the program, including capacity
+    const program = await prisma.program.findUnique({
+      where: { id: programId },
+      select: {
+        id: true,
+        title: true,
+        type: true,
+        capacity: true,
+      },
+    });
+
+    if (!program) {
+      return res.status(404).json({ message: "Program not found" });
+    }
+
+    // 2) Check if user is already registered in this program
+    const existingRegistration = await prisma.programRegistration.findFirst({
+      where: {
+        programId,
+        userId: user.id,
+      },
+    });
+
+    if (existingRegistration) {
+      return res
+        .status(400)
+        .json({ message: "You are already registered for this program" });
+    }
+
+    // 3) Check capacity (if capacity is set)
+    if (program.capacity != null) {
+      const currentCount = await prisma.programRegistration.count({
+        where: { programId },
+      });
+
+      if (currentCount >= program.capacity) {
+        await safeAudit({
+          action: "PROGRAM_REGISTER_FULL",
+          entityType: "program",
+          actorUserId: user.id,
+          metadata: {
+            ...baseMeta(req),
+            durationMs: Date.now() - t0,
+            programId: program.id,
+            capacity: program.capacity,
+            currentCount,
+          },
+        });
+
+        return res.status(400).json({ message: "Program is full" });
+      }
+    }
+
+    // 4) Create the registration row
+    const registration = await prisma.programRegistration.create({
+      data: {
+        programId,
+        userId: user.id,
+      },
+    });
+
+    await safeAudit({
+      action: "PROGRAM_REGISTER_SUCCESS",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        programId: program.id,
+        registrationId: registration.id,
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: "Successfully registered for this program",
+      programId: program.id,
+      registrationId: registration.id,
+    });
+  } catch (err) {
+    console.error("program register error", err);
+
+    // handle unique constraint (just in case of race conditions)
+    if (err.code === "P2002") {
+      return res
+        .status(400)
+        .json({ message: "You are already registered for this program" });
+    }
+
+    await safeAudit({
+      action: "PROGRAM_REGISTER_ERROR",
+      entityType: "program",
+      actorUserId: req.user?.id,
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        error: err?.message || String(err),
+      },
+    });
+
+    return res.status(500).json({ message: "Failed to register for program" });
+  }
+});
+
+router.get("/me/enrolled", requireAuth, async (req, res) => {
+  const t0 = Date.now();
+  const user = req.user;
+
+  try {
+    await safeAudit({
+      action: "PROGRAMS_ENROLLED_ME_REQUESTED",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+      },
+    });
+
+    // Pull registrations for this user + the related program / academy / ageGroup
+    const registrations = await prisma.programRegistration.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: "desc" },
+      include: {
+        program: {
+          include: {
+            academy: { select: { city: true, name: true } },
+            ageGroup: { select: { code: true } },
+          },
+        },
+      },
+    });
+
+    const data = registrations
+      .filter((r) => !!r.program)
+      .map((r) => {
+        const p = r.program;
+
+        return {
+          registrationId: r.id,
+          registeredAt: r.createdAt.toISOString(),
+          id: p.id,
+          title: p.title,
+          description: p.description,
+          location: p.academy?.city ?? null,
+          academyName: p.academy?.name ?? null,
+          ageGroup: p.ageGroup?.code ?? null,
+          type: toTitle(p.type),
+          season: p.season,
+          startDate: p.startDate
+            ? p.startDate.toISOString().slice(0, 10)
+            : null,
+          endDate: p.endDate ? p.endDate.toISOString().slice(0, 10) : null,
+          price: p.price?.toString() ?? null,
+          currency: p.currency,
+          slug: slugify(`${p.title}-${p.season ?? ""}` || p.title),
+        };
+      });
+
+    await safeAudit({
+      action: "PROGRAMS_ENROLLED_ME_SUCCESS",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        count: data.length,
+        programIds: data.map((x) => x.id),
+      },
+    });
+
+    return res.json({ success: true, data });
+  } catch (err) {
+    console.error("programs me/enrolled error", err);
+
+    await safeAudit({
+      action: "PROGRAMS_ENROLLED_ME_ERROR",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        error: err?.message || String(err),
+      },
+    });
+
+    return res
+      .status(500)
+      .json({ message: "Failed to load enrolled programs" });
+  }
+});
+
+router.get("/me/fees", requireAuth, async (req, res) => {
+  const t0 = Date.now();
+  const user = req.user;
+
+  try {
+    await safeAudit({
+      action: "PROGRAMS_FEES_ME_REQUESTED",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+      },
+    });
+
+    const registrations = await prisma.programRegistration.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: "desc" },
+      include: {
+        program: true,
+      },
+    });
+
+    const items = [];
+    const totalsCents = {};
+
+    for (const r of registrations) {
+      const p = r.program;
+      if (!p || p.price == null) continue;
+
+      const priceStr = p.price.toString();
+      const priceNumber = Number(priceStr);
+      if (!Number.isFinite(priceNumber)) continue;
+
+      const cents = Math.round(priceNumber * 100);
+      const currency = p.currency || "UNK";
+
+      if (!totalsCents[currency]) totalsCents[currency] = 0;
+      totalsCents[currency] += cents;
+
+      items.push({
+        registrationId: r.id,
+        programId: p.id,
+        title: p.title,
+        type: toTitle(p.type),
+        season: p.season,
+        price: priceStr,
+        currency: p.currency,
+      });
+    }
+
+    const totalsByCurrency = Object.entries(totalsCents).map(
+      ([currency, cents]) => ({
+        currency,
+        total: (cents / 100).toFixed(2),
+      })
+    );
+
+    await safeAudit({
+      action: "PROGRAMS_FEES_ME_SUCCESS",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        count: items.length,
+        currencies: totalsByCurrency.map((t) => t.currency),
+      },
+    });
+
+    return res.json({
+      success: true,
+      items,
+      totalsByCurrency,
+    });
+  } catch (err) {
+    console.error("programs me/fees error", err);
+
+    await safeAudit({
+      action: "PROGRAMS_FEES_ME_ERROR",
+      entityType: "program",
+      actorUserId: user.id,
+      metadata: {
+        ...baseMeta(req),
+        durationMs: Date.now() - t0,
+        error: err?.message || String(err),
+      },
+    });
+
+    return res.status(500).json({ message: "Failed to load due fees" });
+  }
+});
 
 // ─────────────────────────────────────────────
 // GET /programs/:programId   (public)

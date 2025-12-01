@@ -31,4 +31,17 @@ function requireStaff(req, res, next) {
   return next();
 }
 
-module.exports = { requireAuth, requireStaff, requireRoles };
+function attachUserIfPresent(req, res, next) {
+  const auth = req.headers.authorization || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7) : null;
+  if (!token) return next(); // not logged in, just continue
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    req.user = { id: payload.sub, role: payload.role };
+  } catch (e) {
+    // ignore, treat as unauthenticated
+  }
+  return next();
+}
+
+module.exports = { requireAuth, requireStaff, requireRoles, attachUserIfPresent };

@@ -1,9 +1,19 @@
 // prisma/seed.mjs
-// Seeds: ADMIN user (from env), Academies, AgeGroups, Programs, TrainingGroups
-// Idempotent via compound uniques defined in schema.prisma
-//   Program:     @@unique([title, season, academyId], name: "title_season_academyId")
-//   TrainingGroup: @@unique([programId, name], name: "programId_name")
-//   Academy:     @@unique([name, city], name: "name_city")
+// Fully connected seed data for the Academy platform.
+//
+// - Admin user from env (Role.ADMIN)
+// - Extra admin
+// - Several CLIENT users
+// - Academies in French cities
+// - Age groups (U8..U18)
+// - Programs (ACADEMY + CLINIC) linked to academies + age groups
+// - Training groups linked to programs
+// - Program registrations linking users to programs (respecting uniqueness)
+// - Staff invites linked to the admin
+// - Email verification + password reset linked to a client user
+// - Support requests linked to a client user
+//
+// All seeds are idempotent via prisma.upsert on unique keys.
 
 import {
   PrismaClient,
@@ -11,6 +21,7 @@ import {
   Role,
   UserStatus,
   ProgramType,
+  StaffRole,
 } from "@prisma/client";
 import bcrypt from "bcryptjs";
 
@@ -31,13 +42,17 @@ const ADMIN_PASSWORD = requireEnv("ADMIN_PASSWORD");
 const ADMIN_FIRST_NAME = requireEnv("ADMIN_FIRST_NAME").trim();
 const ADMIN_LAST_NAME = requireEnv("ADMIN_LAST_NAME").trim();
 
+/* ──────────────────────────────
+ * Users
+ * ────────────────────────────── */
+
 async function seedAdmin() {
   const existing = await prisma.user.findUnique({
     where: { email: ADMIN_EMAIL },
   });
   if (existing) {
     console.log(`Admin already exists: ${ADMIN_EMAIL}`);
-    return;
+    return existing;
   }
 
   if (ADMIN_PASSWORD.length < 8) {
@@ -47,7 +62,7 @@ async function seedAdmin() {
 
   const passwordHash = await bcrypt.hash(ADMIN_PASSWORD, 12);
 
-  await prisma.user.create({
+  const admin = await prisma.user.create({
     data: {
       email: ADMIN_EMAIL,
       passwordHash,
@@ -60,40 +75,97 @@ async function seedAdmin() {
   });
 
   console.log(`Admin created: ${ADMIN_EMAIL}`);
+  return admin;
 }
 
 async function seedExtraAdmin() {
   const email = "admin@test.com";
-  const password = "ExtraSecure123!";
-  const firstName = "Extra";
-  const lastName = "Admin";
-
   const existing = await prisma.user.findUnique({ where: { email } });
+
   if (existing) {
     console.log(`Extra admin already exists: ${email}`);
-    return;
+    return existing;
   }
 
+  const password = "ExtraSecure123!";
   const passwordHash = await bcrypt.hash(password, 12);
 
-  await prisma.user.create({
+  const extraAdmin = await prisma.user.create({
     data: {
       email,
       passwordHash,
       role: Role.ADMIN,
       status: UserStatus.ACTIVE,
-      firstName,
-      lastName,
+      firstName: "Extra",
+      lastName: "Admin",
       mfaEnabled: false,
     },
   });
 
   console.log(`Extra admin created: ${email}`);
+  return extraAdmin;
 }
+
+async function seedClientUsers() {
+  const clientSeeds = [
+    {
+      email: "parent.alex@example.com",
+      firstName: "Alex",
+      lastName: "Martin",
+      phone: "+33 06 11 22 33 44",
+    },
+    {
+      email: "parent.marie@example.com",
+      firstName: "Marie",
+      lastName: "Dubois",
+      phone: "+33 06 55 66 77 88",
+    },
+    {
+      email: "parent.luc@example.com",
+      firstName: "Luc",
+      lastName: "Bernard",
+      phone: "+33 06 99 00 11 22",
+    },
+  ];
+
+  const sharedPassword = "Client123!";
+  const passwordHash = await bcrypt.hash(sharedPassword, 12);
+
+  const out = {};
+  for (const c of clientSeeds) {
+    const user = await prisma.user.upsert({
+      where: { email: c.email },
+      update: {
+        firstName: c.firstName,
+        lastName: c.lastName,
+        phone: c.phone,
+        role: Role.CLIENT,
+        status: UserStatus.ACTIVE,
+      },
+      create: {
+        email: c.email,
+        passwordHash,
+        role: Role.CLIENT,
+        status: UserStatus.ACTIVE,
+        firstName: c.firstName,
+        lastName: c.lastName,
+        phone: c.phone,
+        mfaEnabled: false,
+      },
+    });
+    out[c.email] = user;
+  }
+
+  console.log(`Client users seeded: ${Object.keys(out).length}`);
+  return out;
+}
+
+/* ──────────────────────────────
+ * Academies
+ * ────────────────────────────── */
 
 async function seedAcademies() {
   const academiesData = [
-    // --- existing ---
     {
       name: "Brest Campus",
       city: "Brest",
@@ -114,8 +186,6 @@ async function seedAcademies() {
       phone: "+33 01 88 55 44 33",
       isActive: true,
     },
-
-    // --- added (11 more) ---
     {
       name: "Lyon Center",
       city: "Lyon",
@@ -244,9 +314,14 @@ async function seedAcademies() {
     });
     out[academy.name] = academy;
   }
+
   console.log(`Academies seeded: ${Object.keys(out).length}`);
   return out;
 }
+
+/* ──────────────────────────────
+ * Age groups
+ * ────────────────────────────── */
 
 async function seedAgeGroups() {
   const ageGroupsData = [
@@ -267,14 +342,18 @@ async function seedAgeGroups() {
     });
     out[ag.code] = ag;
   }
+
   console.log(`Age groups seeded: ${Object.keys(out).length}`);
   return out;
 }
 
+/* ──────────────────────────────
+ * Programs
+ * ────────────────────────────── */
+
 async function seedPrograms({ academies, ageGroups }) {
   const d = (n) => new Prisma.Decimal(n);
 
-  // Use ProgramType values defined in your schema
   const programsData = [
     // ───── Brest Campus ─────
     {
@@ -289,6 +368,7 @@ async function seedPrograms({ academies, ageGroups }) {
       endDate: new Date("2025-06-20"),
       price: d("249.00"),
       currency: "EUR",
+      capacity: 36,
     },
     {
       academy: "Brest Campus",
@@ -301,6 +381,7 @@ async function seedPrograms({ academies, ageGroups }) {
       endDate: new Date("2025-12-15"),
       price: d("259.00"),
       currency: "EUR",
+      capacity: 24,
     },
     {
       academy: "Brest Campus",
@@ -314,6 +395,7 @@ async function seedPrograms({ academies, ageGroups }) {
       endDate: new Date("2025-04-18"),
       price: d("179.00"),
       currency: "EUR",
+      capacity: 20,
     },
     {
       academy: "Brest Campus",
@@ -326,6 +408,7 @@ async function seedPrograms({ academies, ageGroups }) {
       endDate: new Date("2025-08-07"),
       price: d("189.00"),
       currency: "EUR",
+      capacity: 20,
     },
 
     // ───── Paris West ─────
@@ -341,6 +424,7 @@ async function seedPrograms({ academies, ageGroups }) {
       endDate: new Date("2025-05-05"),
       price: d("69.00"),
       currency: "EUR",
+      capacity: 24,
     },
     {
       academy: "Paris West",
@@ -353,19 +437,21 @@ async function seedPrograms({ academies, ageGroups }) {
       endDate: new Date("2025-08-31"),
       price: d("299.00"),
       currency: "EUR",
+      capacity: 40,
     },
     {
       academy: "Paris West",
       ageGroup: "U16",
-      type: ProgramType.TOURNAMENT,
+      type: ProgramType.CLINIC,
       title: "Paris Summer Cup U16",
       description:
-        "Weekend tournament with invited clubs from across the region.",
+        "Weekend tournament-style clinic with invited clubs from across the region.",
       season: "2025 Summer",
       startDate: new Date("2025-08-15"),
       endDate: new Date("2025-08-17"),
       price: d("89.00"),
       currency: "EUR",
+      capacity: 32,
     },
 
     // ───── Lyon Center ─────
@@ -380,6 +466,7 @@ async function seedPrograms({ academies, ageGroups }) {
       endDate: new Date("2025-06-15"),
       price: d("239.00"),
       currency: "EUR",
+      capacity: 24,
     },
     {
       academy: "Lyon Center",
@@ -392,6 +479,7 @@ async function seedPrograms({ academies, ageGroups }) {
       endDate: new Date("2025-02-11"),
       price: d("79.00"),
       currency: "EUR",
+      capacity: 16,
     },
 
     // ───── Lille North ─────
@@ -406,6 +494,7 @@ async function seedPrograms({ academies, ageGroups }) {
       endDate: new Date("2025-11-30"),
       price: d("399.00"),
       currency: "EUR",
+      capacity: 22,
     },
     {
       academy: "Lille North",
@@ -418,17 +507,28 @@ async function seedPrograms({ academies, ageGroups }) {
       endDate: new Date("2025-04-03"),
       price: d("99.00"),
       currency: "EUR",
+      capacity: 14,
     },
   ];
 
   const out = {};
   for (const p of programsData) {
+    const academy = academies[p.academy];
+    const ag = ageGroups[p.ageGroup];
+
+    if (!academy || !ag) {
+      console.warn(
+        `Skipping program ${p.title} because academy or ageGroup not found`
+      );
+      continue;
+    }
+
     const created = await prisma.program.upsert({
       where: {
         title_season_academyId: {
           title: p.title,
           season: p.season,
-          academyId: academies[p.academy].id,
+          academyId: academy.id,
         },
       },
       update: {
@@ -438,29 +538,40 @@ async function seedPrograms({ academies, ageGroups }) {
         price: p.price,
         currency: p.currency,
         type: p.type,
-        ageGroupId: ageGroups[p.ageGroup].id,
+        ageGroupId: ag.id,
+        academyId: academy.id,
+        season: p.season,
+        capacity: p.capacity,
       },
       create: {
-        academyId: academies[p.academy].id,
-        ageGroupId: ageGroups[p.ageGroup].id,
+        academyId: academy.id,
+        ageGroupId: ag.id,
         type: p.type,
+        title: p.title,
         description: p.description,
         season: p.season,
         startDate: p.startDate,
         endDate: p.endDate,
         price: p.price,
         currency: p.currency,
+        capacity: p.capacity,
       },
     });
+
     out[created.title] = created;
   }
+
   console.log(`Programs seeded: ${Object.keys(out).length}`);
   return out;
 }
 
+/* ──────────────────────────────
+ * Training groups
+ * ────────────────────────────── */
+
 async function seedTrainingGroups({ programs }) {
   const tgSeeds = [
-    // Existing
+    // Brest Academy U10 – Spring: capacity 36 ⇒ 2x18
     {
       programTitle: "Brest Academy U10 – Spring",
       name: "Group A",
@@ -471,19 +582,30 @@ async function seedTrainingGroups({ programs }) {
       name: "Group B",
       capacity: 18,
     },
+    // Brest Academy U10 – Fall: capacity 24 ⇒ 1x24
+    {
+      programTitle: "Brest Academy U10 – Fall",
+      name: "Group A",
+      capacity: 24,
+    },
+    // Paris Academy U16 – Summer: capacity 40 ⇒ 2x20
     {
       programTitle: "Paris Academy U16 – Summer",
       name: "Group A",
       capacity: 20,
     },
-
-    // New groups for other academy programs
-    { programTitle: "Brest Academy U10 – Fall", name: "Group A", capacity: 18 },
+    {
+      programTitle: "Paris Academy U16 – Summer",
+      name: "Group B",
+      capacity: 20,
+    },
+    // Lyon Academy U12 – Spring: capacity 24 ⇒ 1x24
     {
       programTitle: "Lyon Academy U12 – Spring",
       name: "Group A",
-      capacity: 18,
+      capacity: 24,
     },
+    // Lille Academy U14 – Year Round: capacity 22 ⇒ 1x22
     {
       programTitle: "Lille Academy U14 – Year Round",
       name: "Squad 1",
@@ -491,32 +613,247 @@ async function seedTrainingGroups({ programs }) {
     },
   ];
 
+  let count = 0;
   for (const tg of tgSeeds) {
+    const program = programs[tg.programTitle];
+    if (!program) {
+      console.warn(
+        `Skipping training group ${tg.name} – program not found: ${tg.programTitle}`
+      );
+      continue;
+    }
+
     await prisma.trainingGroup.upsert({
       where: {
         programId_name: {
-          programId: programs[tg.programTitle].id,
+          programId: program.id,
           name: tg.name,
         },
       },
-      update: { capacity: tg.capacity },
+      update: {
+        capacity: tg.capacity,
+      },
       create: {
-        programId: programs[tg.programTitle].id,
+        programId: program.id,
         name: tg.name,
         capacity: tg.capacity,
       },
     });
+    count += 1;
   }
-  console.log(`Training groups seeded: ${tgSeeds.length}`);
+
+  console.log(`Training groups seeded: ${count}`);
 }
 
+/* ──────────────────────────────
+ * Program registrations
+ * ────────────────────────────── */
+
+async function seedProgramRegistrations({ clients, programs }) {
+  const registrationSeeds = [
+    {
+      programTitle: "Brest Academy U10 – Spring",
+      clientEmail: "parent.alex@example.com",
+    },
+    {
+      programTitle: "Brest Academy U10 – Spring",
+      clientEmail: "parent.marie@example.com",
+    },
+    {
+      programTitle: "Paris Academy U16 – Summer",
+      clientEmail: "parent.luc@example.com",
+    },
+    {
+      programTitle: "Lyon Academy U12 – Spring",
+      clientEmail: "parent.alex@example.com",
+    },
+  ];
+
+  let count = 0;
+  for (const r of registrationSeeds) {
+    const user = clients[r.clientEmail];
+    const program = programs[r.programTitle];
+
+    if (!user || !program) {
+      console.warn(
+        `Skipping registration for ${r.clientEmail} / ${r.programTitle} (user or program not found)`
+      );
+      continue;
+    }
+
+    await prisma.programRegistration.upsert({
+      where: {
+        programId_userId: {
+          programId: program.id,
+          userId: user.id,
+        },
+      },
+      update: {}, // nothing to update; presence is enough
+      create: {
+        programId: program.id,
+        userId: user.id,
+      },
+    });
+
+    count += 1;
+  }
+
+  console.log(`Program registrations seeded: ${count}`);
+}
+
+/* ──────────────────────────────
+ * Staff invites
+ * ────────────────────────────── */
+
+async function seedStaffInvites({ admin }) {
+  if (!admin) {
+    console.warn("No admin found – skipping staff invites.");
+    return;
+  }
+
+  const inviteSeeds = [
+    {
+      email: "coach.brest@example.com",
+      role: StaffRole.COACH,
+      token: "seed-invite-coach-brest",
+    },
+    {
+      email: "clinic.paris@example.com",
+      role: StaffRole.CLINIC,
+      token: "seed-invite-clinic-paris",
+    },
+    {
+      email: "support@example.com",
+      role: StaffRole.SUPPORT,
+      token: "seed-invite-support",
+    },
+  ];
+
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+  let count = 0;
+  for (const inv of inviteSeeds) {
+    await prisma.staffInvite.upsert({
+      where: { token: inv.token }, // token is unique
+      update: {
+        email: inv.email,
+        role: inv.role,
+        invitedByUserId: admin.id,
+        expiresAt,
+      },
+      create: {
+        email: inv.email,
+        role: inv.role,
+        invitedByUserId: admin.id,
+        token: inv.token,
+        expiresAt,
+      },
+    });
+    count += 1;
+  }
+
+  console.log(`Staff invites seeded: ${count}`);
+}
+
+/* ──────────────────────────────
+ * Email verification + password reset
+ * ────────────────────────────── */
+
+async function seedAuthArtifacts({ clients }) {
+  const user = clients["parent.marie@example.com"];
+  if (!user) {
+    console.warn(
+      "Client parent.marie@example.com not found – skipping auth artifacts."
+    );
+    return;
+  }
+
+  const now = new Date();
+  const weekFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+
+  await prisma.emailVerification.upsert({
+    where: { token: "seed-verify-marie" },
+    update: {
+      userId: user.id,
+      expiresAt: weekFromNow,
+      consumedAt: null,
+    },
+    create: {
+      userId: user.id,
+      token: "seed-verify-marie",
+      expiresAt: weekFromNow,
+    },
+  });
+
+  await prisma.passwordReset.upsert({
+    where: { token: "seed-reset-marie" },
+    update: {
+      userId: user.id,
+      expiresAt: weekFromNow,
+      consumedAt: null,
+    },
+    create: {
+      userId: user.id,
+      token: "seed-reset-marie",
+      expiresAt: weekFromNow,
+    },
+  });
+
+  console.log("EmailVerification + PasswordReset seeded for Marie.");
+}
+
+/* ──────────────────────────────
+ * Support requests
+ * ────────────────────────────── */
+
+async function seedSupportRequests({ clients }) {
+  const user = clients["parent.alex@example.com"];
+
+  // deterministic UUIDs so we can upsert via id
+  const SUPPORT_REQ_ID = "00000000-0000-0000-0000-000000000001";
+
+  await prisma.supportRequest.upsert({
+    where: { id: SUPPORT_REQ_ID },
+    update: {
+      userId: user ? user.id : null,
+      email: user ? user.email : "anonymous@example.com",
+      subject: "Issue with summer clinic registration",
+      message:
+        "Hi, I signed up my child for the Summer Finishing Clinic U12 and would like to confirm the schedule.",
+    },
+    create: {
+      id: SUPPORT_REQ_ID,
+      userId: user ? user.id : null,
+      email: user ? user.email : "anonymous@example.com",
+      subject: "Issue with summer clinic registration",
+      message:
+        "Hi, I signed up my child for the Summer Finishing Clinic U12 and would like to confirm the schedule.",
+    },
+  });
+
+  console.log("Support requests seeded: 1");
+}
+
+/* ──────────────────────────────
+ * Main
+ * ────────────────────────────── */
+
 async function main() {
-  await seedAdmin();
+  const admin = await seedAdmin();
+  await seedExtraAdmin();
+  const clients = await seedClientUsers();
+
   const academies = await seedAcademies();
   const ageGroups = await seedAgeGroups();
   const programs = await seedPrograms({ academies, ageGroups });
   await seedTrainingGroups({ programs });
-  await seedExtraAdmin();
+  await seedProgramRegistrations({ clients, programs });
+
+  await seedStaffInvites({ admin });
+  await seedAuthArtifacts({ clients });
+  await seedSupportRequests({ clients });
+
   console.log("Seed completed.");
 }
 
