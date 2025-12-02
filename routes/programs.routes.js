@@ -2,7 +2,11 @@
 const express = require("express");
 const router = express.Router();
 const prisma = require("../prismaClient");
-const { requireAuth, requireRoles, attachUserIfPresent } = require("../middleware/auth");
+const {
+  requireAuth,
+  requireRoles,
+  attachUserIfPresent,
+} = require("../middleware/auth");
 const { validationCursor } = require("../validators/cursor");
 
 // ─────────────────────────────────────────────
@@ -320,7 +324,12 @@ router.get("/by-academy/:academyId", attachUserIfPresent, async (req, res) => {
     await safeAudit({
       action: "PROGRAMS_BY_ACADEMY_REQUESTED",
       entityType: "program",
-      metadata: { ...baseMeta(req), academyId, type: type ?? null, hasUser: !!userId },
+      metadata: {
+        ...baseMeta(req),
+        academyId,
+        type: type ?? null,
+        hasUser: !!userId,
+      },
     });
 
     const where = {
@@ -398,6 +407,8 @@ router.post(
   requireRoles(["ADMIN"]),
   async (req, res) => {
     try {
+      console.log("CREATE PROGRAM BODY:", req.body); // <-- add this line
+
       const { academyId } = req.params;
 
       // Validate request body
@@ -411,10 +422,11 @@ router.post(
         description,
         startDate,
         endDate,
-        ageGroupCode, // <- from frontend dropdown
+        ageGroupCode,
         type,
         price,
         currency,
+        capacity,
       } = req.body;
 
       if (!ageGroupCode) {
@@ -429,6 +441,15 @@ router.post(
         return res.status(400).json({ message: "Invalid ageGroupCode" });
       }
 
+      // 👉 Default capacity handling (if not provided, use 50)
+      let normalizedCapacity = 50;
+      if (capacity !== undefined && capacity !== null && capacity !== "") {
+        const parsed = Number(capacity);
+        if (!Number.isNaN(parsed) && parsed > 0) {
+          normalizedCapacity = parsed;
+        }
+      }
+
       const program = await prisma.program.create({
         data: {
           academyId,
@@ -440,6 +461,7 @@ router.post(
           endDate: endDate ? new Date(endDate) : null,
           price,
           currency,
+          capacity: normalizedCapacity, // 👈 this is the only new field in data
         },
       });
 
