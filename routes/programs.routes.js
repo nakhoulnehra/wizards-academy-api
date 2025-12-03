@@ -525,6 +525,140 @@ router.get(
 );
 
 // -----------------------------------------------------
+// GET /admin/programs/:programId/registrations  (admin)
+// List enrolled players for a given program
+// -----------------------------------------------------
+router.get(
+  "/admin/programs/:programId/registrations",
+  requireAuth,
+  requireRoles(["ADMIN"]),
+  async (req, res) => {
+    const t0 = Date.now();
+    const { programId } = req.params;
+
+    try {
+      await safeAudit({
+        action: "PROGRAM_REGISTRATIONS_LIST_REQUESTED",
+        entityType: "program",
+        metadata: { ...baseMeta(req), programId },
+      });
+
+      const program = await prisma.program.findUnique({
+        where: { id: programId },
+        select: { id: true, title: true, capacity: true },
+      });
+
+      if (!program) {
+        return res.status(404).json({ message: "Program not found" });
+      }
+
+      const regs = await prisma.programRegistration.findMany({
+        where: { programId },
+        orderBy: { createdAt: "desc" },
+        include: {
+          user: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              phone: true,
+            },
+          },
+        },
+      });
+
+      const players = regs.map((r) => ({
+        registrationId: r.id,
+        userId: r.user?.id ?? null,
+        fullName: r.user
+          ? `${r.user.firstName} ${r.user.lastName}`.trim()
+          : null,
+        email: r.user?.email ?? null,
+        phone: r.user?.phone ?? null,
+        registeredAt: r.createdAt.toISOString(),
+      }));
+
+      const enrolledCount = players.length;
+      const capacity = program.capacity ?? null;
+      const remaining =
+        capacity != null ? Math.max(0, capacity - enrolledCount) : null;
+
+      await safeAudit({
+        action: "PROGRAM_REGISTRATIONS_LIST_SUCCESS",
+        entityType: "program",
+        metadata: {
+          ...baseMeta(req),
+          durationMs: Date.now() - t0,
+          programId,
+          enrolledCount,
+        },
+      });
+
+      return res.json({
+        success: true,
+        programId,
+        title: program.title,
+        capacity,
+        enrolledCount,
+        remaining,
+        players,
+      });
+    } catch (err) {
+      console.error("list program registrations error", err);
+      await safeAudit({
+        action: "PROGRAM_REGISTRATIONS_LIST_ERROR",
+        entityType: "program",
+        metadata: {
+          ...baseMeta(req),
+          durationMs: Date.now() - t0,
+          programId,
+          error: err?.message || String(err),
+        },
+      });
+      return res
+        .status(500)
+        .json({ message: "Failed to load program registrations" });
+    }
+  }
+);
+
+router.delete(
+  "/admin/programs/:programId/registrations/:registrationId",
+  requireAuth,
+  requireRoles(["ADMIN"]),
+  async (req, res) => {
+    const t0 = Date.now();
+    const { programId, registrationId } = req.params;
+
+    try {
+      const reg = await prisma.programRegistration.findFirst({
+        where: { id: registrationId, programId },
+        select: { id: true },
+      });
+
+      if (!reg) {
+        return res.status(404).json({ message: "Registration not found" });
+      }
+
+      await prisma.programRegistration.delete({ where: { id: reg.id } });
+
+      return res.json({
+        success: true,
+        deletedRegistrationId: reg.id,
+        programId,
+        durationMs: Date.now() - t0,
+      });
+    } catch (err) {
+      console.error("delete program registration error", err);
+      return res
+        .status(500)
+        .json({ message: "Failed to remove player from program" });
+    }
+  }
+);
+
+// -----------------------------------------------------
 // PUT /admin/programs/:programId  (admin)
 // Update an existing program
 // -----------------------------------------------------
